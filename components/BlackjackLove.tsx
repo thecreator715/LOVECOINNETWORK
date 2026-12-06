@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import * as xrpl from 'xrpl';
 import { CHAIN } from '../services/chain';
+import { GAMES_LIVE } from '../services/gamesLive';
 
 interface BlackjackLoveProps {
   onUpdateBalance: (newBalance: number) => void;
@@ -319,7 +320,7 @@ export const BlackjackLove: React.FC<BlackjackLoveProps> = ({
 
     playBlackjackSound('click');
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       if (wallet.address.toLowerCase() === 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M'.toLowerCase()) {
         setInfoMsg('Fee Wallet connected! Bet transaction bypassed (Free Play active).');
         setGameState('dealing');
@@ -476,7 +477,7 @@ export const BlackjackLove: React.FC<BlackjackLoveProps> = ({
 
     playBlackjackSound('click');
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       if (wallet.address.toLowerCase() === 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M'.toLowerCase()) {
         setInfoMsg('Fee Wallet connected! Double Down fee bypassed (Free Play active).');
         setGameState('dealer_turn');

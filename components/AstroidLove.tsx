@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import * as xrpl from 'xrpl';
 import { CHAIN } from '../services/chain';
+import { GAMES_LIVE } from '../services/gamesLive';
 
 interface AstroidLoveProps {
   onUpdateBalance: (newBalance: number) => void;
@@ -480,7 +481,7 @@ export const AstroidLove: React.FC<AstroidLoveProps> = ({
 
     playAstroidSound('click');
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       if (isFeeWalletConnected) {
         setInfoMsg('Fee Wallet connected! Battle fee bypassed (Free Play active).');
         // Proceed instantly without transaction!

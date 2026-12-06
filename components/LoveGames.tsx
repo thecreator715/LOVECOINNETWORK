@@ -23,6 +23,8 @@ import { PlinkoLove } from './PlinkoLove';
 import { AstroidLove } from './AstroidLove';
 import { LovePrize } from './LovePrize';
 import { CHAIN } from '../services/chain';
+import { GAMES_LIVE } from '../services/gamesLive';
+import { rToL } from '../services/lumaAddr';
 
 interface LoveGamesProps {
   defaultTab?: 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot';
@@ -77,6 +79,8 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
   const [isLiveWallet, setIsLiveWallet] = useState<boolean>(false);
   const [userAddress, setUserAddress] = useState<string>('');
   const [loveBalance, setLoveBalance] = useState<number>(0);
+  const [shownAddr, setShownAddr] = useState<string>('');
+  useEffect(() => { if (CHAIN.isLuma && userAddress) rToL(userAddress).then(a => setShownAddr(a || '')).catch(() => {}); }, [userAddress]);
 
   // ===================================
   // Unified UnionCoin Donation States
@@ -458,6 +462,26 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
             <span>Donate Support</span>
           </button>
         </div>
+      </div>
+
+      {/* Connected wallet strip */}
+      <div className="w-full mb-4 px-4 py-3 rounded-2xl border border-white/5 bg-zinc-950/60 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[8px] text-zinc-500 font-extrabold uppercase tracking-widest leading-none">{CHAIN.isLuma ? 'LUMA' : 'XRPL'} wallet</p>
+          <p className="text-xs font-mono font-bold text-zinc-200 mt-1 truncate">
+            {isLiveWallet && userAddress ? (() => { const a = CHAIN.isLuma ? (shownAddr || userAddress) : userAddress; return `${a.slice(0,8)}…${a.slice(-6)}`; })() : 'No wallet connected'}
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-[8px] text-zinc-500 font-extrabold uppercase tracking-widest leading-none">Play balance</p>
+          <p className="text-sm font-black font-mono text-zinc-100 mt-1">{loveBalance.toLocaleString()} $LOVE</p>
+        </div>
+        <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full border ${GAMES_LIVE && isLiveWallet ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' : 'text-amber-400 border-amber-500/30 bg-amber-500/10'}`}>
+          {GAMES_LIVE && isLiveWallet ? 'Live on-chain' : 'Free play'}
+        </span>
+        {!GAMES_LIVE && (
+          <p className="w-full text-[10px] text-zinc-500 leading-snug">Real-money bets and payouts switch on once the games payout service is connected. Until then no real LOVE is staked, and play-balance wins are not paid on-chain.</p>
+        )}
       </div>
 
       {/* Primary Sub-Navigation Game Selector Tabs */}

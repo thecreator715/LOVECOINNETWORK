@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import * as xrpl from 'xrpl';
 import { CHAIN } from '../services/chain';
+import { GAMES_LIVE } from '../services/gamesLive';
 
 interface PlinkoLoveProps {
   onUpdateBalance: (newBalance: number) => void;
@@ -643,7 +644,7 @@ export const PlinkoLove: React.FC<PlinkoLoveProps> = ({
     // Randomize winning slots on each play
     randomizeSlots();
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       if (isFeeWalletConnected) {
         setInfoMsg('Fee Wallet connected! Bet transaction bypassed (Free Play active).');
         // Proceed instantly without payment!

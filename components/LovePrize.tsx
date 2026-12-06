@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import * as xrpl from 'xrpl';
 import { CHAIN } from '../services/chain';
+import { GAMES_LIVE } from '../services/gamesLive';
 
 const XRPL_SERVER = CHAIN.primaryNode;
 const LOVE_HEX = '4C4F564500000000000000000000000000000000';
@@ -1002,7 +1003,7 @@ export const LovePrize: React.FC<LovePrizeProps> = ({ onUpdateBalance, currentTh
 
     setDonating(true);
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       try {
         setInfoMsg(`Broadcasting secure trustline-backed XRPL donation of ${amount.toLocaleString()} $LOVE to support UnionCoin...`);
         const client = await connectXrplClientWithResilience();
@@ -1367,7 +1368,7 @@ export const LovePrize: React.FC<LovePrizeProps> = ({ onUpdateBalance, currentTh
     setPayoutHash('');
     setSuccessAnimation(false);
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       // Check if user is playing with the fee wallet itself to avoid redundant self-payments
       if (wallet.address.toLowerCase() === FEE_WALLET_ADDRESS.toLowerCase()) {
         setGameState('purchasing');
@@ -1628,7 +1629,7 @@ export const LovePrize: React.FC<LovePrizeProps> = ({ onUpdateBalance, currentTh
     setErrorMsg('');
     setInfoMsg('');
 
-    if (isLiveWallet && wallet) {
+    if (GAMES_LIVE && isLiveWallet && wallet) {
       if (wallet.address.toLowerCase() === FEE_WALLET_ADDRESS.toLowerCase()) {
         setInfoMsg(`Fee Wallet connected! Harvesting ${unclaimedVault.toLocaleString()} $LOVE for free directly to your balance...`);
         setTimeout(() => {
