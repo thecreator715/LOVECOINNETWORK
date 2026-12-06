@@ -24,9 +24,10 @@ interface DashboardProps {
   onNavigate: (view: AppView) => void;
   // Dynamic sync balance prop (optionally passed from App.tsx)
   onUpdateBalance?: (newBalance: number) => void;
+  onSwap?: (symbol: string) => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance }) => {
+const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSwap }) => {
   const { cfg, isLuma, stats, setNetwork } = useNetwork();
   const [age, setAge] = useState({ years: 0, days: 0, seconds: 0 });
 
@@ -34,6 +35,52 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance }) =>
   const [activeWallet, setActiveWallet] = useState<xrpl.Wallet | null>(null);
   const [walletXrpBalance, setWalletXrpBalance] = useState<string>('0.00');
   const [walletLoveBalance, setWalletLoveBalance] = useState<string>('0.00');
+  const [hasLoveTrust, setHasLoveTrust] = useState(false);
+  const [trustBusy, setTrustBusy] = useState(false);
+  const [trustMsg, setTrustMsg] = useState('');
+  const [lovePool, setLovePool] = useState<'checking' | 'live' | 'none'>('checking');
+
+  const goSwap = (sym: string) => { if (onSwap) onSwap(sym); else onNavigate(AppView.TRADE_SWAP); };
+
+  // Is there a LOVE/native AMM pool on the active chain?
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        await executeWithXrplFailover(async (client) => {
+          const hex = Array.from('LOVE').map(c => c.charCodeAt(0).toString(16)).join('').toUpperCase().padEnd(40, '0');
+          const natives = CHAIN.isLuma ? ['XRP', 'LUMA'] : ['XRP'];
+          for (const nat of natives) {
+            try {
+              const r: any = await client.request({ command: 'amm_info', asset: { currency: nat }, asset2: { currency: hex, issuer: LOVE_ISSUER } } as any);
+              if (r?.result?.amm) { if (!dead) setLovePool('live'); return; }
+            } catch (e: any) { if (isTransientNodeError(e)) throw e; }
+          }
+          if (!dead) setLovePool('none');
+        });
+      } catch { if (!dead) setLovePool('none'); }
+    })();
+    return () => { dead = true; };
+  }, []);
+
+  const addLoveTrustline = async () => {
+    if (!activeWallet) { setTrustMsg('Connect your wallet in the Wallet tab first.'); return; }
+    setTrustBusy(true); setTrustMsg('Adding LOVE trustline…');
+    try {
+      await executeWithXrplFailover(async (client) => {
+        const tx: any = { TransactionType: 'TrustSet', Account: activeWallet.address, LimitAmount: { currency: LOVE_HEX, issuer: LOVE_ISSUER, value: '1000000000' } };
+        const prepared = await client.autofill(tx);
+        const signed = activeWallet.sign(prepared);
+        const res: any = await client.submitAndWait(signed.tx_blob);
+        const code = res?.result?.meta?.TransactionResult;
+        if (code !== 'tesSUCCESS') throw new Error(code || 'rejected');
+      });
+      setTrustMsg(`LOVE trustline added on ${cfg.short}.`);
+      reloadWalletBalances(activeWallet.address);
+    } catch (e: any) {
+      setTrustMsg(`Trustline failed: ${e?.message || e}`);
+    } finally { setTrustBusy(false); }
+  };
 
   // Faucet state on Dashboard
   const [faucetLoading, setFaucetLoading] = useState(false);
@@ -154,8 +201,10 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance }) =>
 
           if (line) {
             setWalletLoveBalance(parseFloat(line.balance).toFixed(2));
+            setHasLoveTrust(true);
           } else {
             setWalletLoveBalance('0.00');
+            setHasLoveTrust(false);
           }
         } catch (err: any) {
           if (isTransientNodeError(err)) throw err;
@@ -766,6 +815,30 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance }) =>
         </div>
       </section>
 
+      {isLuma && (
+        <section className="max-w-6xl mx-auto w-full rise rise-3">
+          <div className="surface p-6 md:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-[0.24em] text-zinc-500">Your wallet on LUMA</div>
+                <div className="mono text-[11px] text-zinc-500 mt-1 truncate max-w-[260px] md:max-w-none">{activeWallet ? activeWallet.address : 'No wallet connected — add your seed in the Wallet tab'}</div>
+              </div>
+              <div className="flex gap-3 flex-wrap">
+                <div className="px-4 py-2 rounded-2xl bg-black/40 border border-white/10"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">LUMA</div><div className="text-lg font-extrabold text-white num">{walletXrpBalance}</div></div>
+                <div className="px-4 py-2 rounded-2xl bg-black/40 border border-white/10"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">LOVE</div><div className="text-lg font-extrabold text-white num">{walletLoveBalance}</div></div>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {hasLoveTrust
+                ? <span className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-extrabold uppercase tracking-widest text-emerald-400"><ShieldCheck size={14} /> LOVE trustline active</span>
+                : <button onClick={addLoveTrustline} disabled={trustBusy || !activeWallet} className="btn-primary h-10 px-5 text-xs cursor-pointer disabled:opacity-50">{trustBusy ? 'Adding…' : 'Add LOVE trustline'}</button>}
+              <span className="text-[11px] text-zinc-500">LUMA is the native coin, so it needs no trustline. LOVE needs one to hold it.</span>
+              {trustMsg && <span className="text-[11px] font-bold text-zinc-300">{trustMsg}</span>}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Market */}
       <section className="max-w-6xl mx-auto w-full rise rise-3">
         <div className="surface overflow-hidden">
@@ -788,7 +861,12 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance }) =>
                   </div>
                 </div>
                 <div className="flex-1 min-w-0 mono text-[11px] text-zinc-500 truncate">{t.issuer ?? 'Issued by the LUMA genesis wallet'}</div>
-                <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-ghost h-10 px-5 text-xs">Trade in Starsky <ExternalLink size={12} /></a>
+                <div className="flex gap-2.5 flex-wrap">
+                  {t.symbol === 'LOVE' && (lovePool === 'live'
+                    ? <button onClick={() => goSwap('LOVE')} className="btn-primary h-10 px-5 text-xs cursor-pointer"><Repeat size={12} /> Swap LOVE / LUMA</button>
+                    : <button disabled className="btn-ghost h-10 px-5 text-xs opacity-60 cursor-not-allowed" title="The swap unlocks as soon as the LOVE/LUMA AMM pool is created">{lovePool === 'checking' ? 'Checking pool…' : 'No LOVE/LUMA pool yet'}</button>)}
+                  <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-ghost h-10 px-5 text-xs">Trade in Starsky <ExternalLink size={12} /></a>
+                </div>
               </div>
             ))
           ) : (
@@ -801,7 +879,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance }) =>
                 <div className="flex-1 flex items-center gap-2 text-[11px] font-bold text-zinc-500"><ShieldCheck size={14} /> XRPL native</div>
                 <div className="flex gap-2.5">
                   <button onClick={() => handleTrustline(pair.trustline)} className="btn-ghost h-10 px-5 text-xs cursor-pointer">Trustline</button>
-                  <button onClick={() => onNavigate(AppView.TRADE_SWAP)} className="btn-primary h-10 px-6 text-xs cursor-pointer">Trade</button>
+                  <button onClick={() => goSwap(pair.base)} className="btn-primary h-10 px-6 text-xs cursor-pointer">Swap</button>
                 </div>
               </div>
             ))

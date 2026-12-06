@@ -64,7 +64,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
   const [activeWallet, setActiveWallet] = useState<xrpl.Wallet | null>(null);
   const [swapAmount, setSwapAmount] = useState("");
   const [swapAsset, setSwapAsset] = useState("LOVE");
-  const [xrpUsdPrice, setXrpUsdPrice] = useState<number>(0.55);
+  const [xrpUsdPrice, setXrpUsdPrice] = useState<number>(CHAIN.isLuma ? 0 : 0.55);
   const activeSeedRef = useRef<string | null>(null);
 
   const autofillWithResilience = async (client: xrpl.Client, tx: any): Promise<any> => {
@@ -81,7 +81,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
         const res = await fetch("https://min-api.cryptocompare.com/data/price?fsym=XRP&tsyms=USD");
         const data = await res.json();
         if (data && data.USD) {
-          setXrpUsdPrice(data.USD);
+          if (!CHAIN.isLuma) setXrpUsdPrice(data.USD);
         }
       } catch (err) {
         console.warn("Failed to fetch XRP fiat price", err);
@@ -108,6 +108,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
   const [ammPoolXrp, setAmmPoolXrp] = useState<number>(0);
   const [ammPoolToken, setAmmPoolToken] = useState<number>(0);
   const [isEstimating, setIsEstimating] = useState(false);
+  const [poolState, setPoolState] = useState<"loading" | "live" | "none" | "offline">("loading");
   const [slippagePercent, setSlippagePercent] = useState<number>(1); // Default to 1% slippage
 
   const getFallbackSpotPrice = (assetName: string): number => {
@@ -121,6 +122,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
       default: return 0.1;
     }
   };
+  const poolLive = () => ammPoolXrp > 0 && ammPoolToken > 0 && ammSpotPrice > 0;
 
   // Balance and Trustline States
   const [walletBalances, setWalletBalances] = useState<{
@@ -269,6 +271,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
       setAmmFee(0);
       setAmmPoolXrp(0);
       setAmmPoolToken(0);
+      setPoolState("loading");
 
       try {
         setIsEstimating(true);
@@ -280,16 +283,28 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
           const asset2 = getCurrencyPayload(swapAsset, issuer);
 
           try {
-            const reqPayload: any = {
-              command: "amm_info",
-              asset: { currency: "XRP" },
-              asset2,
-            };
-            if (swapAsset === "LOVE") {
-              reqPayload.account = "rN1kQzqGRjXuo4JLkSaEP1b1ZPAFzirvFN";
+            const natives = CHAIN.isLuma ? ["XRP", "LUMA"] : ["XRP"];
+            let res: any = null;
+            let lastErr: any = null;
+            for (const nat of natives) {
+              try {
+                const reqPayload: any = {
+                  command: "amm_info",
+                  asset: { currency: nat },
+                  asset2,
+                };
+                if (swapAsset === "LOVE" && !CHAIN.isLuma) {
+                  reqPayload.account = "rN1kQzqGRjXuo4JLkSaEP1b1ZPAFzirvFN";
+                }
+                res = await client.request(reqPayload);
+                lastErr = null;
+                break;
+              } catch (e: any) {
+                if (isTransientNodeError(e)) throw e;
+                lastErr = e;
+              }
             }
-
-            const res = await client.request(reqPayload);
+            if (!res) throw lastErr || new Error("amm_info failed");
 
             const result = res.result as any;
             if (result.amm) {
@@ -318,7 +333,9 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
 
                  const price = xrpAmount / tokenAmountVal;
                  setAmmSpotPrice(price);
+                 setPoolState("live");
               } else {
+                 setPoolState("none");
                  setAmmPoolXrp(0);
                  setAmmPoolToken(0);
                  setAmmSpotPrice(0);
@@ -332,6 +349,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
             }
           } catch (e: any) {
             if (isTransientNodeError(e)) throw e;
+            setPoolState("none");
             setAmmSpotPrice(0);
             setAmmFee(0);
             setAmmPoolXrp(0);
@@ -340,6 +358,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
         });
       } catch (err: any) {
         console.warn("AMM info fetch deferred:", err?.message || err);
+        setPoolState("offline");
       } finally {
         setIsEstimating(false);
       }
@@ -517,13 +536,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
       }
     }
 
-    // Fallback: simple spot price calculation
-    const spot = ammSpotPrice > 0 ? ammSpotPrice : getFallbackSpotPrice(swapAsset);
-    if (swapDirection === "buy") {
-      return (val / spot).toFixed(6);
-    } else {
-      return (val * spot).toFixed(6);
-    }
+    // No live pool reserves: never invent a price
+    return "0.00";
   };
 
   const getLoveRewardEstimate = (): number => {
@@ -583,8 +597,9 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
     }
   };
 
-  const effectiveSpotPrice = ammSpotPrice > 0 ? ammSpotPrice : getFallbackSpotPrice(swapAsset);
+  const effectiveSpotPrice = poolLive() ? ammSpotPrice : 0;
   const assetUsdPrice = effectiveSpotPrice * xrpUsdPrice;
+  const poolMsg = poolState === "loading" ? "Checking pool…" : poolState === "offline" ? `${CHAIN.native} node offline — pool not checked` : `No ${swapAsset}/${CHAIN.native} pool yet`;
 
   useEffect(() => {
     const checkWallet = () => {
@@ -649,6 +664,9 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
         );
       }
 
+      if (!poolLive()) {
+        throw new Error(poolMsg + ". The estimate and swap unlock as soon as the AMM pool exists.");
+      }
       const val = parseFloat(swapAmount);
       if (isNaN(val) || val <= 0) {
         throw new Error(
@@ -702,7 +720,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
       let takerPays;
 
       const feeMultiplier = 1 - ammFee / 100;
-      const spot = ammSpotPrice > 0 ? ammSpotPrice : getFallbackSpotPrice(swapAsset);
+      const spot = ammSpotPrice;
 
       let txFlags: number | undefined = undefined;
 
@@ -981,9 +999,9 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                     <span>Value Representation</span>
                     <span>
                       {swapDirection === "buy" ? (
-                        `≈ $${(parseFloat(swapAmount) * xrpUsdPrice).toFixed(4)} USD`
+                        (xrpUsdPrice > 0 ? `≈ $${(parseFloat(swapAmount) * xrpUsdPrice).toFixed(4)} USD` : "")
                       ) : (
-                        `≈ ${(parseFloat(swapAmount) * effectiveSpotPrice).toFixed(6)} XRP (≈ $${(parseFloat(swapAmount) * assetUsdPrice).toFixed(4)} USD)`
+                        `≈ ${(parseFloat(swapAmount) * effectiveSpotPrice).toFixed(6)} XRP ${xrpUsdPrice > 0 ? `(≈ $${(parseFloat(swapAmount) * assetUsdPrice).toFixed(4)} USD)` : ""}`
                       )}
                     </span>
                   </div>
@@ -1065,7 +1083,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                     type="text"
                     placeholder="0.00"
                     className="bg-transparent text-4xl font-black focus:outline-none w-1/2 text-primary"
-                    value={isEstimating ? "..." : calculateEstimate()}
+                    value={isEstimating ? "..." : poolLive() ? calculateEstimate() : "—"}
                     disabled
                   />
                   <div className="bg-zinc-800 px-4 py-2 rounded-xl text-sm font-black uppercase tracking-widest">
@@ -1073,14 +1091,14 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                   </div>
                 </div>
 
-                {!isEstimating && calculateEstimate() && parseFloat(calculateEstimate()) > 0 && (
+                {!isEstimating && poolLive() && calculateEstimate() && parseFloat(calculateEstimate()) > 0 && (
                   <div className="text-[10px] font-mono text-zinc-500 mt-2 flex justify-between uppercase">
                     <span>Value Representation</span>
                     <span>
                       {swapDirection === "buy" ? (
-                        `≈ ${(parseFloat(calculateEstimate()) * effectiveSpotPrice).toFixed(6)} XRP (≈ $${(parseFloat(calculateEstimate()) * assetUsdPrice).toFixed(4)} USD)`
+                        `≈ ${(parseFloat(calculateEstimate()) * effectiveSpotPrice).toFixed(6)} XRP ${xrpUsdPrice > 0 ? `(≈ $${(parseFloat(calculateEstimate()) * assetUsdPrice).toFixed(4)} USD)` : ""}`
                       ) : (
-                        `≈ $${(parseFloat(calculateEstimate()) * xrpUsdPrice).toFixed(4)} USD`
+                        (xrpUsdPrice > 0 ? `≈ $${(parseFloat(calculateEstimate()) * xrpUsdPrice).toFixed(4)} USD` : "")
                       )}
                     </span>
                   </div>
@@ -1109,8 +1127,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                   <span>Pool Spot Price</span>
                   <span className="text-zinc-300">
                     {effectiveSpotPrice > 0
-                      ? `1 ${swapAsset} = ${effectiveSpotPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })} XRP (≈ $${assetUsdPrice.toFixed(4)} USD)`
-                      : "No Route Found"}
+                      ? `1 ${swapAsset} = ${effectiveSpotPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })} XRP ${xrpUsdPrice > 0 ? `(≈ $${assetUsdPrice.toFixed(4)} USD)` : ""}`
+                      : poolMsg}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -1134,7 +1152,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                     <div className="flex justify-between text-[8px] font-mono text-zinc-500">
                       <span>Reward Value</span>
                       <span>
-                        ≈ {(getLoveRewardEstimate() * effectiveSpotPrice).toFixed(6)} XRP (≈ ${(getLoveRewardEstimate() * effectiveSpotPrice * xrpUsdPrice).toFixed(4)} USD)
+                        ≈ {(getLoveRewardEstimate() * effectiveSpotPrice).toFixed(6)} XRP {xrpUsdPrice > 0 ? `(≈ $${(getLoveRewardEstimate() * effectiveSpotPrice * xrpUsdPrice).toFixed(4)} USD)` : ""}
                       </span>
                     </div>
                   </div>
@@ -1233,7 +1251,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
 
               <button
                 onClick={handleNativeSwap}
-                disabled={!walletConnected || !swapAmount || isSwapping}
+                disabled={!walletConnected || !swapAmount || isSwapping || !poolLive()}
                 className="w-full py-6 bg-primary text-white rounded-2xl font-black text-lg uppercase tracking-widest shadow-xl hover:shadow-primary/40 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 flex items-center justify-center gap-3 border border-white/10"
               >
                 {isSwapping ? (
@@ -1241,6 +1259,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                 ) : null}
                 {!walletConnected
                   ? "Connect Wallet First"
+                  : !poolLive()
+                    ? poolMsg
                   : swapAsset !== "XRP" && !hasTrustline(swapAsset)
                     ? `Set ${swapAsset} Trustline & Swap`
                     : "Execute Swap"}

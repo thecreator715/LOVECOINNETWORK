@@ -3588,6 +3588,22 @@ const Wallet: React.FC = () => {
                 </div>
               </div>
 
+              {CHAIN.isLuma && wallet && (
+                <div className="glass-panel p-6 rounded-[2rem] border-white/5 bg-black/40 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Balances on LUMA</div>
+                    <div className="flex gap-6 mt-2">
+                      <div><div className="text-[9px] font-black uppercase tracking-widest text-zinc-500">LUMA</div><div className="text-2xl font-black text-white">{parseFloat(xrpBalance || '0').toLocaleString(undefined, { maximumFractionDigits: 6 })}</div></div>
+                      <div><div className="text-[9px] font-black uppercase tracking-widest text-zinc-500">LOVE</div><div className="text-2xl font-black text-white">{parseFloat(tokenBalances.find(t => t.name === 'LOVE')?.value || '0').toLocaleString(undefined, { maximumFractionDigits: 6 })}</div></div>
+                    </div>
+                  </div>
+                  {trustlineStatus === 'Connected'
+                    ? <span className="px-4 py-2 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-black uppercase tracking-widest text-emerald-400">LOVE trustline active</span>
+                    : <button type="button" onClick={establishTrustline} disabled={isAddingTrustline} className="px-5 py-3 rounded-2xl bg-primary text-white text-[10px] font-black uppercase tracking-widest cursor-pointer disabled:opacity-50">{isAddingTrustline ? 'Adding…' : 'Add LOVE trustline'}</button>}
+                  <div className="w-full text-[10px] text-zinc-500">LUMA is the native coin and needs no trustline. LOVE needs one to hold it.</div>
+                </div>
+              )}
+
               {/* Sub-Tabs Selector for Portfolio Assets vs Ledger Activity */}
               <div className="flex bg-black/60 border border-white/5 p-1 rounded-3xl gap-1 w-full max-w-md">
                 <button

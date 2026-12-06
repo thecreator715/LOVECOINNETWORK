@@ -201,7 +201,7 @@ const App: React.FC = () => {
 
   const renderViewInner = () => {
     switch (currentView) {
-      case AppView.DASHBOARD: return <Dashboard onNavigate={handleNavigate} onUpdateBalance={syncBalance} />;
+      case AppView.DASHBOARD: return <Dashboard onNavigate={handleNavigate} onUpdateBalance={syncBalance} onSwap={(sym) => { setSelectedSwapAsset(sym); handleNavigate(AppView.TRADE_SWAP); }} />;
       case AppView.NETWORK: return <NetworkPage />;
       case AppView.LUMA_NETWORK: return <LumaNetwork onNavigate={handleNavigate} />;
       case AppView.STAKING: return <Staking externalBalance={loveBalance} onUpdateBalance={syncBalance} />;
