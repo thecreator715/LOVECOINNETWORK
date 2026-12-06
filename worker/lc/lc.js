@@ -331,7 +331,7 @@ async function heartStart(env, chain, address, payHash) {
   const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0;
   if (used >= HB.CAP_DAY) return { status: 429, error: 'Daily Heartbeat prize limit reached. Come back tomorrow.' };
   const pl = await heartPlays(env, chain, address); let paid = false;
-  if (pl.n >= HB.FREE) {
+  if (pl.n >= HB.FREE && address !== payer(chain)) {
     if (!payHash) return { status: 402, error: `You have used your ${HB.FREE} free rounds. A round now costs ${HB.FEE} LOVE.`, needFee: true, fee: HB.FEE, resetAt: pl.start + HB.WINDOW };
     if (await env.CLAIMS.get(`hbpay:${chain}:${payHash}`)) return { status: 400, error: 'That payment was already used.' };
     try { await verifyFee(chain, payHash, address); } catch (e) { return { status: 400, error: String(e.message || e).slice(0, 160) }; }
@@ -353,6 +353,7 @@ async function heartClaim(env, chain, address, b) {
   const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0; amount = Math.min(amount, +(HB.CAP_DAY - used).toFixed(2));
   await env.CLAIMS.put(`hl:${chain}:${address}`, String(Date.now()), { expirationTtl: 3600 });
   const record = async hash => {
+    if (hash) { const wk = `hw:${chain}:${address}`; const w0 = parseFloat(await env.CLAIMS.get(wk) || '0') || 0; await env.CLAIMS.put(wk, String(+(w0 + amount).toFixed(4))); }
     const entry = { a: address, taps, amount, ts: Date.now() };
     const bk = `hb:${chain}:${today()}`; let bd = (await J2(env, bk)) || []; bd.push(entry); bd.sort((x, y) => y.amount - x.amount); await env.CLAIMS.put(bk, JSON.stringify(bd.slice(0, 20)), { expirationTtl: 3 * 86400 });
     const ak = `hba:${chain}`; let ad = (await J2(env, ak)) || []; ad.push(entry); ad.sort((x, y) => y.amount - x.amount || y.taps - x.taps);
@@ -360,6 +361,7 @@ async function heartClaim(env, chain, address, b) {
     const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += hash ? amount : 0; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
   };
   if (amount < 0.01) { await record(); return { status: 200, ok: true, amount: 0, taps }; }
+  if (address === payer(chain)) { await record(); return { status: 200, ok: true, amount: 0, taps, self: true }; }
   const mine = await lines(chain, payer(chain)).catch(() => []); const r = findLine(mine, CH[chain].love, ['LOVE']);
   if (!r || Math.abs(parseFloat(r.balance)) < amount) { await record(); return { status: 503, error: 'The Heartbeat prize pool is empty right now. Your score was still recorded.', taps }; }
   await env.CLAIMS.put(dk, String(used + amount), { expirationTtl: 90000 });
@@ -412,12 +414,12 @@ async function handle(req, env, url) {
       return J({ ok: true, bonds: out });
     }
     if (p === '/lc/heart/board') {
-      const chain = chainOf(q.get('chain')); const nm = async e => ({ ...e, name: (await env.CLAIMS.get(`hn:${chain}:${e.a}`)) || '' });
+      const chain = chainOf(q.get('chain')); const nm = async e => ({ ...e, name: (await env.CLAIMS.get(`hn:${chain}:${e.a}`)) || '', won: parseFloat(await env.CLAIMS.get(`hw:${chain}:${e.a}`) || '0') || 0 });
       const bd = await Promise.all(((await J2(env, `hb:${chain}:${today()}`)) || []).slice(0, 10).map(nm)); const all = await Promise.all(((await J2(env, `hba:${chain}`)) || []).slice(0, 20).map(nm));
       const t = (await J2(env, `hbt:${chain}`)) || { rounds: 0, taps: 0, paid: 0, best: 0 };
       const me = q.get('address') ? await toR(q.get('address')) : null; let mine = null;
       if (me) { const pl = await heartPlays(env, chain, me); const used = parseFloat(await env.CLAIMS.get(`hd:${chain}:${me}:${today()}`) || '0') || 0; const last = await getN(env, `hl:${chain}:${me}`);
-        mine = { name: (await env.CLAIMS.get(`hn:${chain}:${me}`)) || '', playsUsed: pl.n, freeLeft: Math.max(0, HB.FREE - pl.n), resetAt: pl.start + HB.WINDOW, usedToday: used, nextAt: last ? last + HB.COOLDOWN : 0 }; }
+        mine = { won: parseFloat(await env.CLAIMS.get(`hw:${chain}:${me}`) || '0') || 0, name: (await env.CLAIMS.get(`hn:${chain}:${me}`)) || '', playsUsed: pl.n, freeLeft: Math.max(0, HB.FREE - pl.n), resetAt: pl.start + HB.WINDOW, usedToday: used, nextAt: last ? last + HB.COOLDOWN : 0 }; }
       return J({ ok: true, board: bd, allTime: all, totals: t, me: mine, dailyCap: HB.CAP_DAY, free: HB.FREE, fee: HB.FEE, tap: HB.TAP, feeWallet: payer(chain) });
     }
     if (p === '/lc/activity') {

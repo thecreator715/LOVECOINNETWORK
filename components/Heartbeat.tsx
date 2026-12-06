@@ -117,7 +117,8 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
     setRes(r); if (st.taps > best) { setBest(st.taps); localStorage.setItem('hb_best', String(st.taps)); }
     if (st.id && wallet && st.taps > 0) {
       setBusy(true); const j = await post('/lc/heart/claim', { address: wallet.address, id: st.id, taps: st.taps, b10, b50, b100 }); setBusy(false); loadBoard();
-      if (j.ok) { setRes({ ...r, hash: j.hash, paid: j.amount }); if (j.amount) { const cur = parseFloat(localStorage.getItem(CHAIN.balanceKey) || '0') || 0; const nb = cur + j.amount; localStorage.setItem(CHAIN.balanceKey, String(nb)); onUpdateBalance?.(nb); } loadBoard(); }
+      if (j.ok && j.self) { setRes({ ...r, err: 'This is the fee wallet itself, so no transfer was needed. Score recorded.' }); loadBoard(); }
+      else if (j.ok) { setRes({ ...r, hash: j.hash, paid: j.amount }); if (j.amount) { const cur = parseFloat(localStorage.getItem(CHAIN.balanceKey) || '0') || 0; const nb = cur + j.amount; localStorage.setItem(CHAIN.balanceKey, String(nb)); onUpdateBalance?.(nb); } loadBoard(); }
       else setRes({ ...r, err: j.error });
     }
   }, [wallet, best]);
@@ -148,7 +149,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
       setBusy(true);
       try {
         let payHash = '';
-        if (board?.me && board.me.freeLeft <= 0) payHash = await payFee();
+        if (board?.me && board.me.freeLeft <= 0 && wallet.address !== board.feeWallet) payHash = await payFee();
         const j = await post('/lc/heart/start', { address: wallet.address, payHash: payHash || undefined });
         if (j.ok) id = j.id; else { setErr(j.error || 'Could not start a paid round.'); loadBoard(); setBusy(false); return; }
       } catch (e: any) { setErr(String(e?.message || e).slice(0, 140)); setBusy(false); return; }
@@ -215,12 +216,12 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
             <div className="flex items-center gap-2 text-white font-black" style={{ fontFamily: SERIF }}><Swords size={16} style={{ color: GOLD }} /> Your campaign</div>
             <div className="flex gap-2"><input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && saveName()} maxLength={16} placeholder="Your name on the board" className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-black/40 border border-white/10 text-white text-sm" /><button onClick={saveName} className="h-10 px-4 rounded-xl text-xs font-black cursor-pointer text-black" style={{ background: GOLD }}>Save</button></div>
             <div className="text-[11px] text-zinc-500">{nameMsg || 'Saving signs a tiny network transaction from your wallet, so only you can set your name.'}</div>
-            {[['Free rounds left', me ? `${me.freeLeft} / ${board?.free ?? 35}` : '-'], ['Best tap count', best], ['Prize earned today', me && board ? `${me.usedToday.toFixed(2)} / ${board.dailyCap}` : '-'], ['Per tap', `${TAP} LOVE`], ['Round after free', `${fee} LOVE`]].map(([k, v]) => <div key={String(k)} className="flex justify-between text-sm border-b border-white/5 pb-2 last:border-0"><span className="text-zinc-400">{k}</span><span className="font-black text-white num">{v}</span></div>)}
+            {[['Free rounds left', me ? `${me.freeLeft} / ${board?.free ?? 35}` : '-'], ['Best tap count', best], ['Prizes won all time', me && (me as any).won != null ? `${(me as any).won.toFixed(2)} LOVE` : '-'], ['Prize earned today', me && board ? `${me.usedToday.toFixed(2)} / ${board.dailyCap}` : '-'], ['Per tap', `${TAP} LOVE`], ['Round after free', `${fee} LOVE`]].map(([k, v]) => <div key={String(k)} className="flex justify-between text-sm border-b border-white/5 pb-2 last:border-0"><span className="text-zinc-400">{k}</span><span className="font-black text-white num">{v}</span></div>)}
           </div>
           <div className="rounded-3xl p-6" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
             <div className="flex items-center justify-between mb-3"><div className="flex items-center gap-2 text-white font-black" style={{ fontFamily: SERIF }}><Trophy size={16} style={{ color: GOLD }} /> Leaderboard</div><button onClick={loadBoard} className="text-zinc-500 hover:text-white cursor-pointer"><RefreshCw size={13} /></button></div>
             <div className="flex gap-1 mb-3 p-1 rounded-xl bg-black/30">{([['all', 'All time'], ['today', 'Today']] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className="flex-1 h-8 rounded-lg text-[11px] font-black uppercase tracking-widest cursor-pointer" style={tab === k ? { background: GOLD, color: '#000' } : { color: '#a1a1aa' }}>{l}</button>)}</div>
-            {(() => { const rows = (tab === 'all' ? board?.allTime : board?.board) || []; return rows.length === 0 ? <div className="text-sm text-zinc-500 py-5 text-center">No rounds yet. Be the first.</div> : rows.slice(0, 10).map((b, i) => <div key={b.ts + b.a} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0 text-sm"><div className="flex items-center gap-3 min-w-0"><span className="w-6 text-center font-black shrink-0" style={{ color: i < 3 ? GOLD : '#71717a' }}>{i + 1}</span><span className="truncate text-zinc-200 font-bold">{b.name || fmtAddr(b.a)}</span></div><div className="text-right shrink-0"><div className="font-black text-white num">{b.amount.toFixed(2)}</div><div className="text-[10px] text-zinc-500">{b.taps} taps</div></div></div>); })()}
+            {(() => { const rows = (tab === 'all' ? board?.allTime : board?.board) || []; return rows.length === 0 ? <div className="text-sm text-zinc-500 py-5 text-center">No rounds yet. Be the first.</div> : rows.slice(0, 10).map((b, i) => <div key={b.ts + b.a} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0 text-sm"><div className="flex items-center gap-3 min-w-0"><span className="w-6 text-center font-black shrink-0" style={{ color: i < 3 ? GOLD : '#71717a' }}>{i + 1}</span><span className="truncate text-zinc-200 font-bold">{b.name || fmtAddr(b.a)}</span></div><div className="text-right shrink-0"><div className="font-black text-white num">{b.amount.toFixed(2)}</div><div className="text-[10px] text-zinc-500">{b.taps} taps · {(b.won || 0).toFixed(2)} won all time</div></div></div>); })()}
           </div>
           <div className="rounded-3xl p-6" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
             <div className="flex items-center gap-2 text-white font-black mb-3" style={{ fontFamily: SERIF }}><Flame size={16} style={{ color: GOLD }} /> Bonus rounds</div>

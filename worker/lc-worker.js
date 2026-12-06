@@ -331,7 +331,7 @@ async function heartStart(env, chain, address, payHash) {
   const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0;
   if (used >= HB.CAP_DAY) return { status: 429, error: 'Daily Heartbeat prize limit reached. Come back tomorrow.' };
   const pl = await heartPlays(env, chain, address); let paid = false;
-  if (pl.n >= HB.FREE) {
+  if (pl.n >= HB.FREE && address !== payer(chain)) {
     if (!payHash) return { status: 402, error: `You have used your ${HB.FREE} free rounds. A round now costs ${HB.FEE} LOVE.`, needFee: true, fee: HB.FEE, resetAt: pl.start + HB.WINDOW };
     if (await env.CLAIMS.get(`hbpay:${chain}:${payHash}`)) return { status: 400, error: 'That payment was already used.' };
     try { await verifyFee(chain, payHash, address); } catch (e) { return { status: 400, error: String(e.message || e).slice(0, 160) }; }
@@ -360,6 +360,7 @@ async function heartClaim(env, chain, address, b) {
     const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += hash ? amount : 0; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
   };
   if (amount < 0.01) { await record(); return { status: 200, ok: true, amount: 0, taps }; }
+  if (address === payer(chain)) { await record(); return { status: 200, ok: true, amount: 0, taps, self: true }; }
   const mine = await lines(chain, payer(chain)).catch(() => []); const r = findLine(mine, CH[chain].love, ['LOVE']);
   if (!r || Math.abs(parseFloat(r.balance)) < amount) { await record(); return { status: 503, error: 'The Heartbeat prize pool is empty right now. Your score was still recorded.', taps }; }
   await env.CLAIMS.put(dk, String(used + amount), { expirationTtl: 90000 });
