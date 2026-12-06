@@ -971,7 +971,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
             Trade & <span className="red-gradient-text">Swap</span>
           </h2>
           <p className="text-zinc-500 uppercase tracking-widest font-black text-[10px]">
-            Institutional Liquidity for Ecosystem Assets.
+            Swap LOVE, LUMA and ecosystem assets straight from your wallet.
           </p>
         </div>
         <div className="flex gap-4">
@@ -1551,7 +1551,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
           </div>
           <footer className="px-8 py-4 border-t border-white/5 bg-zinc-950/80 text-center">
             <p className="text-[10px] font-black text-zinc-700 uppercase tracking-[0.5em]">
-              Institutional Connectivity Powered by xMagnetic DEX Engine
+              Live on-chain liquidity
             </p>
           </footer>
         </div>
@@ -1700,18 +1700,6 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
         </>
       )}
 
-      <div className="p-16 glass-panel rounded-[4rem] text-center border-primary/10 space-y-6 bg-black/40 shadow-2xl relative overflow-hidden">
-        <div className="absolute inset-0 bg-primary/5 blur-[120px] opacity-10"></div>
-        <Cpu className="mx-auto text-primary relative z-10" size={48} />
-        <h3 className="text-4xl font-black uppercase tracking-tighter relative z-10">
-          Institutional <span className="text-zinc-600">Trading</span>
-        </h3>
-        <p className="text-zinc-600 text-[11px] font-black uppercase tracking-[0.5em] max-w-2xl mx-auto relative z-10 opacity-70 leading-relaxed">
-          The LoveCoin Network interacts directly with the XRP Ledger's Native
-          Decentralized Exchange. Our Trading Terminal provides a refined
-          interface for deep on-chain liquidity using the xMagnetic protocol.
-        </p>
-      </div>
       {swapPhase !== "idle" && typeof document !== "undefined" && createPortal(
         (() => {
           const nat = CHAIN.native;
