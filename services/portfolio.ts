@@ -40,7 +40,7 @@ const empty = (chain: PChain): ChainPortfolio => ({
 
 type Rpc = (command: string, params?: Record<string, any>) => Promise<any>;
 
-function openNode(url: string, timeoutMs = 4500): Promise<{ rpc: Rpc; close: () => void }> {
+export function openNode(url: string, timeoutMs = 4500): Promise<{ rpc: Rpc; close: () => void }> {
   return new Promise((resolve, reject) => {
     let ws: WebSocket;
     try { ws = new WebSocket(url); } catch (e) { reject(e); return; }

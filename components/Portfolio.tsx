@@ -9,6 +9,7 @@ import { CHAIN, CHAIN_INFO } from '../services/chain';
 import { lumaToR, rToL } from '../services/lumaAddr';
 import { ChainPortfolio, PChain, fetchChainPortfolio, tierFor, TIERS } from '../services/portfolio';
 import { LiveDot } from './ui';
+import { saveBal, readBal } from '../services/balanceCache';
 
 const fmt = (n: number, d = 2) => n.toLocaleString('en-US', { maximumFractionDigits: d });
 const short = (a: string) => (a ? `${a.slice(0, 7)}…${a.slice(-6)}` : '');
@@ -76,7 +77,12 @@ const Portfolio: React.FC<Props> = ({ onNavigate }) => {
     if (!rAddr) return;
     setLoading(true);
     const [x, l] = await Promise.all([fetchChainPortfolio('XRPL', rAddr), fetchChainPortfolio('LUMA', rAddr)]);
-    setData({ XRPL: x, LUMA: l });
+    const fix = (c: ChainPortfolio, ch: PChain): ChainPortfolio => {
+      if (c.status === 'ok') { saveBal(ch, rAddr, { native: c.nativeBalance, love: c.loveBalance, loveTrust: c.trustline, tokens: { LOVE: c.loveBalance } }); return c; }
+      const k = readBal(ch, rAddr);
+      return k ? { ...c, activated: true, nativeBalance: k.native, loveBalance: k.love, trustline: k.loveTrust, loveLimit: k.loveTrust ? 1e9 : 0, cached: true } as any : c;
+    };
+    setData({ XRPL: fix(x, 'XRPL'), LUMA: fix(l, 'LUMA') });
     setLoading(false);
   }, [rAddr]);
 
@@ -156,11 +162,11 @@ const Portfolio: React.FC<Props> = ({ onNavigate }) => {
       <div className="surface p-5 min-w-0" data-keep-chain>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5"><LiveDot state={state as any} /><span className="text-sm font-extrabold text-white">{ch === 'LUMA' ? 'LUMA Network' : 'XRP Ledger'}</span></div>
-          <span className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-zinc-500">{c ? (c.status === 'ok' ? `Ledger ${c.ledger ? '#' + c.ledger.toLocaleString() : 'live'}` : 'offline') : 'loading'}</span>
+          <span className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-zinc-500">{c ? (c.status === 'ok' ? `Ledger ${c.ledger ? '#' + c.ledger.toLocaleString() : 'live'}` : (c as any).cached ? 'last known' : 'offline') : 'loading'}</span>
         </div>
         <div className="grid grid-cols-2 gap-2.5 mt-4">
-          <div className="rounded-xl bg-black/35 border border-white/5 p-3"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">{info.native}</div><div className="text-lg font-black text-white num">{c && c.status === 'ok' ? fmt(c.nativeBalance, 4) : '—'}</div></div>
-          <div className="rounded-xl bg-black/35 border border-white/5 p-3"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">LOVE</div><div className="text-lg font-black text-white num">{c && c.status === 'ok' ? fmt(c.loveBalance, 2) : '—'}</div></div>
+          <div className="rounded-xl bg-black/35 border border-white/5 p-3"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">{info.native}</div><div className="text-lg font-black text-white num">{c && (c.status === 'ok' || (c as any).cached) ? fmt(c.nativeBalance, 4) : '—'}</div></div>
+          <div className="rounded-xl bg-black/35 border border-white/5 p-3"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">LOVE</div><div className="text-lg font-black text-white num">{c && (c.status === 'ok' || (c as any).cached) ? fmt(c.loveBalance, 2) : '—'}</div></div>
           <div className="rounded-xl bg-black/35 border border-white/5 p-3"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">Trustline</div><div className={`text-sm font-black ${c?.trustline ? 'text-emerald-400' : 'text-zinc-500'}`}>{c?.trustline ? 'Active' : c?.status === 'ok' ? 'Not set' : '—'}</div></div>
           <div className="rounded-xl bg-black/35 border border-white/5 p-3"><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">LOVE pool</div><div className={`text-sm font-black ${c?.hasPool ? 'text-emerald-400' : 'text-zinc-500'}`}>{c?.hasPool ? `${c.price.toPrecision(4)} ${info.native}` : c?.status === 'ok' ? 'No pool yet' : '—'}</div></div>
         </div>

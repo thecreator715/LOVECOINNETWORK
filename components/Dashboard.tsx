@@ -7,7 +7,10 @@ import {
   ArrowRight, ShieldAlert, Award, Key, Trash2, ArrowRightLeft, Loader2, Orbit
 } from 'lucide-react';
 import { AppView } from '../types';
-import { useNetwork, LUMA_TOKENS } from '../services/network';
+import { useNetwork, LUMA_TOKENS, LUMA_GENESIS_WALLET } from '../services/network';
+import { lumaToR } from '../services/lumaAddr';
+import { saveBal, readBal } from '../services/balanceCache';
+import { fetchTokenStats, fetchLumaUsd, TokenStat, TokenReq } from '../services/tokenStats';
 import { BrandMark, CopyField, LiveDot } from './ui';
 import * as xrpl from 'xrpl';
 import { executeWithXrplFailover, isTransientNodeError } from '../services/xrplClient';
@@ -40,7 +43,41 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
   const [trustMsg, setTrustMsg] = useState('');
   const [lovePool, setLovePool] = useState<'checking' | 'live' | 'none'>('checking');
 
+  const [tokStats, setTokStats] = useState<Record<string, TokenStat>>({});
+  const [nativeUsd, setNativeUsd] = useState<number | null>(null);
+  const [statsLoading, setStatsLoading] = useState(true);
+
   const goSwap = (sym: string) => { if (onSwap) onSwap(sym); else onNavigate(AppView.TRADE_SWAP); };
+
+  // Live market stats for every listed token on the active chain
+  useEffect(() => {
+    let dead = false;
+    const run = async () => {
+      try {
+        const reqs: TokenReq[] = [];
+        if (isLuma) {
+          for (const t of LUMA_TOKENS) {
+            const issuer = t.issuer ? await lumaToR(t.issuer) : (t.symbol === 'USD' ? await lumaToR(LUMA_GENESIS_WALLET) : null);
+            if (issuer) reqs.push({ key: t.symbol, currency: t.symbol, issuer });
+          }
+        } else {
+          pairs.forEach(pr => {
+            try { const u = new URL(pr.trustline); reqs.push({ key: pr.base, currency: u.searchParams.get('currency') || pr.base, issuer: u.searchParams.get('issuer') || '' }); } catch {}
+          });
+        }
+        const [stats, usd] = await Promise.all([
+          fetchTokenStats(isLuma ? 'LUMA' : 'XRPL', reqs),
+          isLuma
+            ? (async () => { const g = await lumaToR(LUMA_GENESIS_WALLET); return g ? fetchLumaUsd(g) : null; })()
+            : fetch('https://min-api.cryptocompare.com/data/price?fsym=XRP&tsyms=USD').then(r => r.json()).then(d => (d && d.USD) || null).catch(() => null),
+        ]);
+        if (!dead) { setTokStats(stats); setNativeUsd(usd); setStatsLoading(false); }
+      } catch { if (!dead) setStatsLoading(false); }
+    };
+    run();
+    const iv = setInterval(run, 60000);
+    return () => { dead = true; clearInterval(iv); };
+  }, [isLuma]);
 
   // Is there a LOVE/native AMM pool on the active chain?
   useEffect(() => {
@@ -164,10 +201,12 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
   const reloadWalletBalances = async (address: string) => {
     try {
       await executeWithXrplFailover(async (client) => {
+        let xb = 0, lb = 0, tr = false;
         // xrp
         try {
           const info = await client.request({ command: 'account_info', account: address, ledger_index: 'validated' });
-          setWalletXrpBalance(parseFloat(xrpl.dropsToXrp(info.result.account_data.Balance as any) as any).toFixed(2));
+          xb = parseFloat(xrpl.dropsToXrp(info.result.account_data.Balance as any) as any);
+          setWalletXrpBalance(xb.toFixed(2));
         } catch (err: any) {
           if (isTransientNodeError(err)) throw err;
           setWalletXrpBalance('0.00');
@@ -200,7 +239,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
           });
 
           if (line) {
-            setWalletLoveBalance(parseFloat(line.balance).toFixed(2));
+            lb = parseFloat(line.balance); tr = true;
+            setWalletLoveBalance(lb.toFixed(2));
             setHasLoveTrust(true);
           } else {
             setWalletLoveBalance('0.00');
@@ -210,9 +250,12 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
           if (isTransientNodeError(err)) throw err;
           setWalletLoveBalance('0.00');
         }
+        saveBal(CHAIN.id, address, { native: xb, love: lb, loveTrust: tr, tokens: { LOVE: lb } });
       });
     } catch (e) {
       console.warn("Network sync failed for dashboard wallet balance", e);
+      const c = readBal(CHAIN.id, address);
+      if (c) { setWalletXrpBalance(c.native.toFixed(2)); setWalletLoveBalance(c.love.toFixed(2)); setHasLoveTrust(c.loveTrust); }
     }
   };
 
@@ -742,6 +785,36 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
     { name: 'ROBIN', url: 'https://robingpt.com', icon: Zap, color: 'text-orange-500' },
   ];
 
+  const compact = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(2)}K` : n.toFixed(2);
+  const usdFmt = (n: number) => n >= 1 ? `$${n.toLocaleString('en-US', { maximumFractionDigits: 4 })}` : n >= 0.01 ? `$${n.toFixed(4)}` : `$${Number(n.toPrecision(3)).toString().includes('e') ? n.toFixed(10).replace(/0+$/, '') : Number(n.toPrecision(3))}`;
+  const natFmt = (n: number) => n >= 1 ? n.toLocaleString('en-US', { maximumFractionDigits: 4 }) : Number(n.toPrecision(3)).toString().includes('e') ? n.toFixed(10).replace(/0+$/, '') : String(Number(n.toPrecision(3)));
+  const MarketCells: React.FC<{ k: string }> = ({ k }) => {
+    const st = tokStats[k];
+    const loading = statsLoading && !st;
+    const dash = <span className="text-zinc-600">{loading ? '…' : '-'}</span>;
+    const px = st?.priceNative;
+    const usdPx = px != null && nativeUsd ? px * nativeUsd : null;
+    const vol = st?.volNative24h;
+    const mcap = st?.mcapNative;
+    const cell = (label: string, main: React.ReactNode, sub?: React.ReactNode) => (
+      <div className="min-w-0">
+        <div className="md:hidden text-[9px] font-extrabold uppercase tracking-widest text-zinc-600">{label}</div>
+        <div className="text-[13px] font-extrabold text-white num truncate">{main}</div>
+        {sub && <div className="text-[10px] text-zinc-500 num truncate">{sub}</div>}
+      </div>
+    );
+    const ch = st?.change24h;
+    return (
+      <>
+        {cell('Price', usdPx != null ? usdFmt(usdPx) : dash, px != null ? `${natFmt(px)} ${cfg.native}` : undefined)}
+        {cell('24h', ch != null ? <span className={ch >= 0 ? 'text-emerald-400' : 'text-red-400'}>{ch >= 0 ? '+' : ''}{ch.toFixed(2)}%</span> : dash)}
+        {cell('24h Vol', vol != null && st?.hasPool ? (nativeUsd ? `${st.volApprox ? '≥' : ''}$${compact(vol * nativeUsd)}` : dash) : dash, vol != null && st?.hasPool ? `${st.volApprox ? '≥' : ''}${compact(vol)} ${cfg.native}` : undefined)}
+        {cell('Mkt cap', mcap != null ? (nativeUsd ? `$${compact(mcap * nativeUsd)}` : dash) : dash, mcap != null ? `${compact(mcap)} ${cfg.native}` : st?.supply != null ? `Supply ${compact(st.supply)}` : undefined)}
+      </>
+    );
+  };
+  const MARKET_GRID = 'md:grid md:grid-cols-[minmax(150px,1.3fr)_1fr_0.7fr_1fr_1fr_auto] md:items-center';
+
   const handleTrustline = (url: string) => {
     window.open(url, '_blank');
   };
@@ -850,18 +923,21 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
             <div className="w-10 h-10 rounded-xl bg-primary/12 border border-primary/25 flex items-center justify-center text-primary"><Repeat size={16} /></div>
           </header>
 
+          <div className={`hidden ${MARKET_GRID} gap-4 px-7 py-3 border-b border-white/5 text-[9px] font-extrabold uppercase tracking-[0.2em] text-zinc-600`}>
+            <div>Token</div><div>Price {nativeUsd ? '(USD)' : ''}</div><div>24h</div><div>24h volume</div><div>Market cap</div><div className="w-[180px] text-right">Actions</div>
+          </div>
           {isLuma ? (
             LUMA_TOKENS.map(t => (
-              <div key={t.symbol} className="flex flex-col md:flex-row md:items-center gap-4 px-7 py-5 border-b border-white/5 last:border-0 hover:bg-white/[0.025] transition-colors">
-                <div className="flex items-center gap-4 md:w-1/3">
+              <div key={t.symbol} className={`flex flex-col ${MARKET_GRID} gap-4 px-5 md:px-7 py-5 border-b border-white/5 last:border-0 hover:bg-white/[0.025] transition-colors`}>
+                <div className="flex items-center gap-4">
                   <div className="w-11 h-11 rounded-2xl flex items-center justify-center text-[10px] font-black text-white tracking-wider" style={{ background: 'var(--primary-gradient)' }}>{t.symbol.slice(0, 4)}</div>
                   <div>
                     <div className="text-base font-extrabold text-white">{t.symbol}</div>
                     <div className="text-[11px] text-zinc-500 font-semibold">{t.supply ? `Supply ${t.supply}` : t.note}</div>
                   </div>
                 </div>
-                <div className="flex-1 min-w-0 mono text-[11px] text-zinc-500 truncate">{t.issuer ?? 'Issued by the LUMA genesis wallet'}</div>
-                <div className="flex gap-2.5 flex-wrap">
+                <div className="grid grid-cols-2 gap-3 md:contents"><MarketCells k={t.symbol} /></div>
+                <div className="flex gap-2.5 flex-wrap md:justify-end">
                   {t.symbol === 'LOVE' && (lovePool === 'live'
                     ? <button onClick={() => goSwap('LOVE')} className="btn-primary h-10 px-5 text-xs cursor-pointer"><Repeat size={12} /> Swap LOVE / LUMA</button>
                     : <button disabled className="btn-ghost h-10 px-5 text-xs opacity-60 cursor-not-allowed" title="The swap unlocks as soon as the LOVE/LUMA AMM pool is created">{lovePool === 'checking' ? 'Checking pool…' : 'No LOVE/LUMA pool yet'}</button>)}
@@ -871,14 +947,16 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
             ))
           ) : (
             pairs.map((pair, idx) => (
-              <div key={idx} className="flex flex-col md:flex-row md:items-center gap-4 px-7 py-5 border-b border-white/5 last:border-0 group hover:bg-white/[0.025] transition-colors">
-                <div className="flex items-center gap-4 md:w-1/3">
+              <div key={idx} className={`flex flex-col ${MARKET_GRID} gap-4 px-5 md:px-7 py-5 border-b border-white/5 last:border-0 group hover:bg-white/[0.025] transition-colors`}>
+                <div className="flex items-center gap-4">
                   <div className="w-11 h-11 rounded-full bg-black/60 border border-white/10 group-hover:border-primary/50 transition-colors flex items-center justify-center text-[10px] font-black text-zinc-200">{pair.short}</div>
                   <div className="text-base font-extrabold text-white tracking-tight">{pair.base} <span className="text-zinc-600 mx-0.5">/</span> {pair.quote}</div>
                 </div>
-                <div className="flex-1 flex items-center gap-2 text-[11px] font-bold text-zinc-500"><ShieldCheck size={14} /> XRPL native</div>
-                <div className="flex gap-2.5">
-                  <button onClick={() => handleTrustline(pair.trustline)} className="btn-ghost h-10 px-5 text-xs cursor-pointer">Trustline</button>
+                <div className="grid grid-cols-2 gap-3 md:contents"><MarketCells k={pair.base} /></div>
+                <div className="flex gap-2.5 md:justify-end">
+                  {pair.base === 'LOVE' && hasLoveTrust
+                    ? <span className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-extrabold text-emerald-400"><ShieldCheck size={13} /> Trustline set</span>
+                    : <button onClick={() => handleTrustline(pair.trustline)} className="btn-ghost h-10 px-5 text-xs cursor-pointer">Trustline</button>}
                   <button onClick={() => goSwap(pair.base)} className="btn-primary h-10 px-6 text-xs cursor-pointer">Swap</button>
                 </div>
               </div>

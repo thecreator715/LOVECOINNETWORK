@@ -17,6 +17,7 @@ import {
 import * as xrpl from "xrpl";
 import { executeWithXrplFailover, isTransientNodeError } from "../services/xrplClient";
 import { CHAIN } from '../services/chain';
+import { saveBal, readBal } from '../services/balanceCache';
 
 const XRPL_SERVER = CHAIN.primaryNode;
 const FEE_WALLET_ADDRESS = "rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M";
@@ -138,6 +139,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
   }>({ XRP: 0 });
   const [activeTrustlines, setActiveTrustlines] = useState<any[]>([]);
   const [isLoadingBalances, setIsLoadingBalances] = useState(false);
+  const [balancesLoaded, setBalancesLoaded] = useState(false);
+  const [balancesStale, setBalancesStale] = useState(false);
   const [isAddingTrustline, setIsAddingTrustline] = useState(false);
 
   const pairs = [
@@ -186,7 +189,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
   ];
 
   const getExtendedPairs = () => {
-    const list = [...pairs];
+    // On LUMA only LOVE is a built-in pair; other LUMA tokens appear from the wallet's own trustlines
+    const list = CHAIN.isLuma ? pairs.filter((p) => p.base === "LOVE") : [...pairs];
     activeTrustlines.forEach((line: any) => {
       let decodedName = line.currency;
       if (line.currency.length === 40) {
@@ -453,13 +457,29 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
 
         setWalletBalances(newBalances);
         setActiveTrustlines(trustlinesList);
+        setBalancesLoaded(true);
+        setBalancesStale(false);
+        const tokens: Record<string, number> = {};
+        Object.keys(newBalances).forEach(k => { if (k !== "XRP") tokens[k] = newBalances[k]; });
+        saveBal(CHAIN.id, walletAddress, { native: newBalances.XRP || 0, love: newBalances["LOVE"] || 0, loveTrust: newBalances["LOVE"] !== undefined, tokens, lines: trustlinesList });
       });
     } catch (e: any) {
       console.warn("Failed to load balances:", e?.message || e);
+      // Node unreachable: fall back to the last known balances instead of pretending the trustline is gone
+      const c = readBal(CHAIN.id, walletAddress);
+      if (c) {
+        setWalletBalances({ XRP: c.native, ...c.tokens });
+        if (c.lines) setActiveTrustlines(c.lines);
+        setBalancesLoaded(true);
+        setBalancesStale(true);
+      }
     } finally {
       setIsLoadingBalances(false);
     }
   };
+
+  // Only claim a trustline is missing once balances were actually read (live or last-known)
+  const trustlineMissing = (assetName: string) => assetName !== "XRP" && balancesLoaded && !hasTrustline(assetName);
 
   const hasTrustline = (assetName: string) => {
     if (assetName === "XRP") return true;
@@ -721,7 +741,16 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
       }
 
       // Check and automatically establish trustline if not set already
-      if (swapAsset !== "XRP" && !hasTrustline(swapAsset)) {
+      let needTL = swapAsset !== "XRP" && !hasTrustline(swapAsset);
+      if (needTL) {
+        // double-check live on the ledger so an existing trustline is never re-created
+        try {
+          const lr: any = await cl.request({ command: "account_lines", account: activeWallet.address, peer: issuer, limit: 400 });
+          const cur0 = getCurrencyPayload(swapAsset, issuer).currency;
+          if ((lr.result.lines || []).some((l: any) => l.currency === cur0 || l.currency === swapAsset)) needTL = false;
+        } catch {}
+      }
+      if (needTL) {
         setSwapStatus(
           `No trustline detected for ${swapAsset}. Establishing trustline...`,
         );
@@ -1247,8 +1276,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                   </div>
                 )}
                 {walletConnected &&
-                  swapAsset !== "XRP" &&
-                  !hasTrustline(swapAsset) && (
+                  trustlineMissing(swapAsset) && (
                     <div className="border border-red-500/20 bg-red-500/10 p-4 rounded-xl text-center space-y-2 mt-4">
                       <p className="text-red-500 text-[10px] font-black uppercase">
                         ⚠️ Trustline Required
@@ -1323,7 +1351,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                   ? "Connect Wallet First"
                   : !poolLive()
                     ? poolMsg
-                  : swapAsset !== "XRP" && !hasTrustline(swapAsset)
+                  : trustlineMissing(swapAsset)
                     ? `Set ${swapAsset} Trustline & Swap`
                     : "Review Swap"}
               </button>
@@ -1408,7 +1436,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
                       walletBalances[p.base] !== undefined
                         ? walletBalances[p.base]
                         : 0;
-                    const hasTL = hasTrustline(p.base);
+                    const hasTL = hasTrustline(p.base) || !balancesLoaded;
                     const isTokenAdding =
                       isAddingTrustline && swapAsset === p.base;
 
@@ -1698,7 +1726,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({
           const feeAmt = pay * (ammFee / 100);
           const execPrice = est > 0 ? (buy ? pay / est : est / pay) : 0; // native per token
           const reward = getLoveRewardEstimate();
-          const needsTL = swapAsset !== "XRP" && !hasTrustline(swapAsset);
+          const needsTL = trustlineMissing(swapAsset);
           const nativeBal = walletBalances.XRP ?? 0;
           const payBal = buy ? nativeBal : (walletBalances[swapAsset] ?? 0);
           const insufficient = pay > payBal - (buy ? 0.3 : 0);
