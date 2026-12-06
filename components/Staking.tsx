@@ -1,735 +1,238 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Wallet, 
-  Gift, 
-  Crosshair, 
-  Heart, 
-  Calculator, 
-  Coins, 
-  ExternalLink, 
-  Clock, 
-  Check, 
-  Sparkles, 
-  Loader2, 
-  RefreshCw, 
-  TrendingUp, 
-  ShieldCheck,
-  Percent,
-  History,
-  Zap
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as xrpl from 'xrpl';
+import { Coins, Gift, Clock, ShieldCheck, RefreshCw, Zap, TrendingUp, Layers, Calculator, History, CheckCircle2, AlertCircle, ExternalLink, Percent, HelpCircle, Sparkles, Wallet as WalletIcon } from 'lucide-react';
 import { CHAIN } from '../services/chain';
+import { useNetwork, NETWORKS } from '../services/network';
+import { executeWithXrplFailover } from '../services/xrplClient';
+import { FAUCET_URL } from '../services/faucet';
+import { VAULTS, Vault, VaultState, readVaults, claimReward, startVault, hexName } from '../services/rewards';
 
-const XRPL_SERVER = CHAIN.primaryNode;
-const LOVE_HEX = '4C4F564500000000000000000000000000000000';
-const LOVE_NORMAL = 'LOVE';
-const LOVE_ISSUER = CHAIN.loveIssuer;
-const FEE_WALLET_ADDRESS = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
-const FEE_WALLET_SEED = ((import.meta as any).env?.VITE_FEE_WALLET_SEED || '');
+const tint = (a: number) => `rgb(var(--primary-rgb) / ${a})`;
+const DAY = 86400000;
+const fmt = (n: number, d = 2) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n.toLocaleString('en-US', { maximumFractionDigits: d });
 
-interface StakingProps {
-  externalBalance: number;
-  onUpdateBalance: (newVal: number) => void;
-}
+interface Props { externalBalance: number; onUpdateBalance: (n: number) => void; }
+interface Log { id: string; sym: string; amount: number; ts: number; hash?: string; }
 
-const APY_RATE = CHAIN.isLuma ? 0.05 : 0.25;
-const APY_PCT = CHAIN.isLuma ? 5 : 25;
-const RewardCalculator = ({ apy, tokenName }: { apy: string, tokenName: string }) => {
-  const [amount, setAmount] = useState('1000');
-  const numericApy = parseFloat(apy) / 100;
-  const yearlyReward = parseFloat(amount || '0') * numericApy;
-  const monthlyReward = yearlyReward / 12;
-  const weeklyReward = yearlyReward / 52;
-  const dailyReward = yearlyReward / 365;
+const Stat: React.FC<{ icon: any; label: string; value: React.ReactNode; hint?: string }> = ({ icon: I, label, value, hint }) => (
+  <div className="surface surface-hover p-5 relative overflow-hidden">
+    <I className="absolute -right-3 -bottom-3 text-primary opacity-[0.07]" size={84} />
+    <div className="w-9 h-9 rounded-xl flex items-center justify-center text-primary mb-3" style={{ background: tint(0.12), border: `1px solid ${tint(0.28)}` }}><I size={16} /></div>
+    <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">{label}</div>
+    <div className="text-2xl font-black text-white num tracking-tight mt-0.5">{value}</div>
+    {hint && <div className="text-[11px] text-zinc-500 font-semibold mt-0.5">{hint}</div>}
+  </div>
+);
 
-  return (
-    <div className="mt-6 p-4 bg-black/40 border border-white/5 rounded-2xl space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <label className="text-[10px] text-zinc-650 uppercase font-black tracking-[0.2em] flex items-center gap-1.5">
-          <Calculator size={10} className="themed-text" /> Staked Capital
-        </label>
-        <input 
-          type="number" 
-          value={amount} 
-          onChange={(e) => setAmount(e.target.value)}
-          className="bg-zinc-900/50 border border-white/5 rounded-xl px-3 py-1.5 text-xs w-28 text-right text-white font-black focus:themed-border focus:outline-none transition-all"
-        />
-      </div>
-      
-      <div className="grid grid-cols-2 gap-3">
-        <div className="p-3 bg-zinc-950/80 rounded-xl border border-white/5 group hover:themed-border-soft transition-all">
-          <div className="text-[8px] text-zinc-700 uppercase font-black tracking-widest mb-1">24H Reward</div>
-          <div className="text-[11px] font-black text-white">{dailyReward.toLocaleString(undefined, {maximumFractionDigits: 2})} <span className="text-[8px] text-zinc-650">{tokenName}</span></div>
-        </div>
-        <div className="p-3 bg-zinc-950/80 rounded-xl border border-white/5 group hover:themed-border-soft transition-all">
-          <div className="text-[8px] text-zinc-700 uppercase font-black tracking-widest mb-1">7D Reward</div>
-          <div className="text-[11px] font-black text-white">{weeklyReward.toLocaleString(undefined, {maximumFractionDigits: 2})} <span className="text-[8px] text-zinc-650">{tokenName}</span></div>
-        </div>
-        <div className="p-3 bg-zinc-950/80 rounded-xl border border-white/5 group hover:themed-border-soft transition-all">
-          <div className="text-[8px] text-zinc-700 uppercase font-black tracking-widest mb-1">30D Reward</div>
-          <div className="text-[11px] font-black themed-text">{monthlyReward.toLocaleString(undefined, {maximumFractionDigits: 2})} <span className="text-[8px] text-zinc-650">{tokenName}</span></div>
-        </div>
-        <div className="p-3 themed-bg-soft rounded-xl border themed-border-soft group hover:themed-border transition-all">
-          <div className="text-[8px] themed-text opacity-60 uppercase font-black tracking-widest mb-1">1 Year Yield</div>
-          <div className="text-[11px] font-black themed-text">{yearlyReward.toLocaleString(undefined, {maximumFractionDigits: 2})} <span className="text-[8px] themed-text opacity-60">{tokenName}</span></div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) => {
-  const [activeTab, setActiveTab] = useState<'APY' | 'PARTNERS'>('APY');
+const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
+  const { cfg } = useNetwork();
   const [wallet, setWallet] = useState<xrpl.Wallet | null>(null);
-  
-  // holdings state
-  const [holdingsBalance, setHoldingsBalance] = useState<number>(externalBalance);
-  const [fetchingHoldings, setFetchingHoldings] = useState<boolean>(false);
-  const [lastCollectTs, setLastCollectTs] = useState<number>(0);
-  const [accruedYield, setAccruedYield] = useState<number>(0);
-  const [timeUntilUnlock, setTimeUntilUnlock] = useState<string>('');
-  const [canClaimYield, setCanClaimYield] = useState<boolean>(false);
-  
-  // transaction flow
-  const [collecting, setCollecting] = useState<boolean>(false);
-  const [payoutLogs, setPayoutLogs] = useState<{ id: string; amount: number; time: string; txHash?: string }[]>([]);
-  const [infoMsg, setInfoMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [states, setStates] = useState<Record<string, VaultState>>({});
+  const [loading, setLoading] = useState(true);
+  const [now, setNow] = useState(Date.now());
+  const [last, setLast] = useState<Record<string, number>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string; hash?: string } | null>(null);
+  const [logs, setLogs] = useState<Log[]>([]);
+  const [calcSym, setCalcSym] = useState(VAULTS[0].sym);
+  const [calcAmt, setCalcAmt] = useState('10000');
+  const [compound, setCompound] = useState(false);
+  const live = !!FAUCET_URL;
 
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Auto collect state (for every 24 hours/cooldown ready)
-  const [isAutoCollect, setIsAutoCollect] = useState<boolean>(() => {
-    return localStorage.getItem('love_coin_rewards_auto_collect') === 'true';
-  });
+  const kLast = (a: string, s: string) => `rw_last_${CHAIN.id}_${s}_${a}`;
+  const kLog = (a: string) => `rw_logs_${CHAIN.id}_${a}`;
 
   useEffect(() => {
-    localStorage.setItem('love_coin_rewards_auto_collect', isAutoCollect ? 'true' : 'false');
-  }, [isAutoCollect]);
-
-  // Automated premium yield claiming routine
-  useEffect(() => {
-    if (!isAutoCollect || !canClaimYield || collecting) return;
-
-    const runAutoCollect = async () => {
-      console.log("Auto-Collect loop initiated premium APY claim...");
-      await collectYieldEarnings();
-    };
-
-    runAutoCollect();
-  }, [isAutoCollect, canClaimYield, collecting, wallet]);
-
-  // partner vaults
-  const rewards = CHAIN.isLuma ? [
-    { name: 'LOVE', apy: '5%', hold: 'Any Amount', receive: 'Proportional LOVE' },
-    { name: 'AIX', apy: '5%', hold: 'Any Amount', receive: 'Proportional AIX' },
-    { name: 'UNION', apy: '5%', hold: 'Any Amount', receive: 'Proportional UNION' },
-    { name: 'BONSAI', apy: '5%', hold: 'Any Amount', receive: 'Proportional BONSAI' },
-  ] : [
-    { name: 'DRIPPED', apy: '10%', hold: 'Any Amount', receive: 'Proportional DRIPPED' },
-    { name: 'GOLDPEPE', apy: '100%', hold: 'Any Amount', receive: 'Proportional GOLDPEPE' },
-    { name: 'JOY', apy: '100%', hold: 'Any Amount', receive: 'Proportional JOY' },
-    { name: 'LOVE', apy: '100%', hold: 'Any Amount', receive: 'Proportional LOVE' },
-    { name: 'ROBIN', apy: '100%', hold: 'Any Amount', receive: 'Proportional ROBIN' },
-    { name: 'UNIONCOIN', apy: '100%', hold: 'Any Amount', receive: 'Proportional UNIONCOIN' },
-  ];
-
-  // Initialize wallet configuration
-  useEffect(() => {
-    const savedSeed = localStorage.getItem('xrpl_wallet_seed');
-    if (savedSeed) {
-      try {
-        const w = xrpl.Wallet.fromSeed(savedSeed);
-        setWallet(w);
-        fetchOnChainBalance(w.address);
-        initializeCollectTimestamp(w.address);
-        loadPayoutLogs(w.address);
-      } catch (err) {
-        console.error("Failed to recover wallet seed for staking APY tracker", err);
-      }
-    } else {
-      // Offline/Demo fallbacks
-      const savedTs = localStorage.getItem('love_demo_yield_collect_ts') || '';
-      if (savedTs) {
-        setLastCollectTs(parseInt(savedTs));
-      } else {
-        const initialTs = Date.now() - 3600 * 8 * 1000; // default 8 hours pre-loaded
-        setLastCollectTs(initialTs);
-        localStorage.setItem('love_demo_yield_collect_ts', initialTs.toString());
-      }
-    }
-  }, [externalBalance]);
-
-  const loadPayoutLogs = (address: string) => {
-    const saved = localStorage.getItem(`love_apy_payout_logs_${address}`);
-    if (saved) {
-      setPayoutLogs(JSON.parse(saved));
-    } else {
-      setPayoutLogs([]);
-    }
-  };
-
-  const savePayoutLog = (address: string, amount: number, txHash?: string) => {
-    const newLog = {
-      id: `PAY_${Date.now().toString().slice(-6)}`,
-      amount,
-      time: new Date().toLocaleString(),
-      txHash
-    };
-    const updated = [newLog, ...payoutLogs].slice(0, 10);
-    setPayoutLogs(updated);
-    localStorage.setItem(`love_apy_payout_logs_${address}`, JSON.stringify(updated));
-  };
-
-  const initializeCollectTimestamp = (address: string) => {
-    const saved = localStorage.getItem(`love_apy_last_collect_ts_${address}`);
-    if (saved) {
-      setLastCollectTs(parseInt(saved));
-    } else {
-      // Secure 8-hour bonus block for immediate customer delight
-      const bonusTs = Date.now() - 3600 * 8 * 1000;
-      setLastCollectTs(bonusTs);
-      localStorage.setItem(`love_apy_last_collect_ts_${address}`, bonusTs.toString());
-    }
-  };
-
-  const fetchOnChainBalance = async (address: string) => {
+    const seed = localStorage.getItem('xrpl_wallet_seed'); if (!seed) return;
     try {
-      setFetchingHoldings(true);
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
+      const w = xrpl.Wallet.fromSeed(seed); setWallet(w);
+      const m: Record<string, number> = {};
+      VAULTS.forEach(v => { let t = parseInt(localStorage.getItem(kLast(w.address, v.sym)) || ''); if (!Number.isFinite(t)) { t = Date.now() - 8 * 3600e3; localStorage.setItem(kLast(w.address, v.sym), String(t)); } m[v.sym] = t; });
+      setLast(m);
+      try { setLogs(JSON.parse(localStorage.getItem(kLog(w.address)) || '[]')); } catch {}
+    } catch {}
+  }, []);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
 
-      const linesResponse = await client.request({
-        command: 'account_lines',
-        account: address,
-        ledger_index: 'validated'
+  const load = useCallback(async () => { setLoading(true); const r = await readVaults(wallet?.address || null); setStates(r.states); setLoading(false); }, [wallet]);
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+
+  // sync each held vault's clock with the payout service the first time it is seen
+  useEffect(() => {
+    if (!wallet || !live) return;
+    VAULTS.forEach(async v => {
+      const s = states[v.sym]; const fk = `rw_sync_${CHAIN.id}_${v.sym}_${wallet.address}`;
+      if (!s?.trust || !(s.balance > 0) || localStorage.getItem(fk)) return;
+      const next = await startVault(wallet.address, v.sym);
+      if (next) { localStorage.setItem(fk, '1'); const lt = next - DAY; localStorage.setItem(kLast(wallet.address, v.sym), String(lt)); setLast(p => ({ ...p, [v.sym]: lt })); }
+    });
+  }, [states, wallet, live]);
+
+  const calc = (v: Vault) => {
+    const s = states[v.sym]; const bal = s?.balance || 0; const elapsed = Math.max(0, now - (last[v.sym] || now));
+    const day = bal * (v.apy / 100) / 365;
+    const accrued = day * Math.min(1, elapsed / DAY);
+    return { bal, day, accrued, ready: !!wallet && !!s?.trust && bal > 0 && elapsed >= DAY, remain: Math.max(0, DAY - elapsed), pct: Math.min(1, elapsed / DAY) };
+  };
+
+  const addTrust = async (v: Vault) => {
+    if (!wallet) return; setBusy(v.sym + ':t'); setMsg(null);
+    try {
+      await executeWithXrplFailover(async (client: any) => {
+        const tx: any = { TransactionType: 'TrustSet', Account: wallet.address, LimitAmount: { currency: hexName(v.names[0]), issuer: v.issuer, value: '1000000000000' } };
+        const r: any = await client.submitAndWait(wallet.sign(await client.autofill(tx)).tx_blob);
+        const c = r?.result?.meta?.TransactionResult; if (c !== 'tesSUCCESS') throw new Error(c || 'rejected');
       });
-
-      const matchedLine = linesResponse.result.lines.find(
-        (line: any) => line.account === LOVE_ISSUER && (line.currency === LOVE_NORMAL || line.currency === LOVE_HEX)
-      );
-
-      if (matchedLine) {
-        const bal = parseFloat(matchedLine.balance);
-        setHoldingsBalance(bal);
-      } else {
-        setHoldingsBalance(externalBalance); // trustline missing, use offline state as baseline
-      }
-
-      await client.disconnect();
-    } catch (err) {
-      console.warn("Could not query live trustline holdings, using reactive sync-state", err);
-      setHoldingsBalance(externalBalance);
-    } finally {
-      setFetchingHoldings(false);
-    }
+      setMsg({ ok: true, t: `${v.sym} trustline added.` }); load();
+    } catch (e: any) { setMsg({ ok: false, t: `Trustline failed: ${e?.message || e}` }); } finally { setBusy(null); }
   };
 
-  // Real-time ticker counting up accumulated tokens dynamically
-  useEffect(() => {
-    if (timerRef.current) clearInterval(timerRef.current);
-
-    timerRef.current = setInterval(() => {
-      if (lastCollectTs <= 0) return;
-
-      const now = Date.now();
-      const diffMs = now - lastCollectTs;
-      const cooldownPeriod = 24 * 60 * 60 * 1000; // 24 hours
-
-      // Daily 25% APY yield math:
-      // yield = balance * 0.25 * (elapsedDailyShare)
-      const yearlyYield = holdingsBalance * APY_RATE;
-      const dailyYield = yearlyYield / 365;
-      const yieldPerSecond = dailyYield / (24 * 3600);
-
-      const elapsedSeconds = Math.max(0, diffMs / 1000);
-
-      // Max collect capping at 24H worth of yield
-      const cappedSeconds = Math.min(24 * 3600, elapsedSeconds);
-      const calculatedYield = cappedSeconds * yieldPerSecond;
-      setAccruedYield(calculatedYield);
-
-      // Countdown logic
-      if (diffMs >= cooldownPeriod) {
-        setCanClaimYield(true);
-        setTimeUntilUnlock('READY TO CLAIM');
-      } else {
-        setCanClaimYield(false);
-        const remaining = cooldownPeriod - diffMs;
-        const hr = Math.floor(remaining / (1000 * 60 * 60));
-        const min = Math.floor((remaining % (1000 * 60 * 60)) / (1000 * 60));
-        const sec = Math.floor((remaining % (1000 * 60)) / 1000);
-        setTimeUntilUnlock(`${hr.toString().padStart(2, '0')}:${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`);
-      }
-    }, 100);
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [lastCollectTs, holdingsBalance]);
-
-  // Execute actual on-chain claim of accrued yield
-  const collectYieldEarnings = async () => {
-    if (collecting) return;
-    
-    setInfoMsg(null);
-
-    if (!wallet) {
-      // Demo / Offline collection simulator
-      setCollecting(true);
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      const amountCollected = accruedYield;
-      
-      const newGlobal = externalBalance + amountCollected;
-      onUpdateBalance(newGlobal);
-      setHoldingsBalance(prev => prev + amountCollected);
-      
-      const resetTs = Date.now();
-      setLastCollectTs(resetTs);
-      localStorage.setItem('love_demo_yield_collect_ts', resetTs.toString());
-      
-      // Save mockup log
-      const logKey = `Demo_${Date.now().toString().slice(-4)}`;
-      const log = { id: logKey, amount: amountCollected, time: new Date().toLocaleString(), txHash: 'DEMO_TRUST_TRANSACTION' };
-      setPayoutLogs(prev => [log, ...prev].slice(0, 5));
-      
-      setInfoMsg({ type: 'ok', text: `Demo Yield Claim of ${amountCollected.toFixed(4)} $LOVE claimed successfully! Enable real wallet keys under WALLET tab to connect.` });
-      setCollecting(false);
-      return;
+  const doClaim = async (v: Vault): Promise<boolean> => {
+    if (!wallet) return false; setBusy(v.sym); setMsg(null);
+    const r = await claimReward(wallet.address, v.sym);
+    if (r.ok) {
+      const t = Date.now(); localStorage.setItem(kLast(wallet.address, v.sym), String(t)); setLast(p => ({ ...p, [v.sym]: t }));
+      const entry: Log = { id: `${t}`, sym: v.sym, amount: r.amount || 0, ts: t, hash: r.hash }; const nl = [entry, ...logs].slice(0, 40); setLogs(nl); localStorage.setItem(kLog(wallet.address), JSON.stringify(nl));
+      if (v.sym === 'LOVE') onUpdateBalance(externalBalance + (r.amount || 0));
+      setMsg({ ok: true, t: `${fmt(r.amount || 0, 4)} ${v.sym} sent to your wallet.`, hash: r.hash }); load(); setBusy(null); return true;
     }
-
-    if (accruedYield <= 0.0001) {
-      setInfoMsg({ type: 'err', text: "No accrued yield to collect yet. Please wait for holdings ticker to compile balance." });
-      return;
-    }
-
-    try {
-      setCollecting(true);
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
-
-      // Ensure user has valid Trustline
-      try {
-        const linesResponse = await client.request({
-          command: 'account_lines',
-          account: wallet.address,
-          ledger_index: 'validated'
-        });
-        const hasLove = linesResponse.result.lines.some(
-          (line: any) => line.account === LOVE_ISSUER && (line.currency === LOVE_NORMAL || line.currency === LOVE_HEX)
-        );
-
-        if (!hasLove) {
-          setInfoMsg({ type: 'err', text: "Staking Trustline Error! Please add $LOVE trustline in your Wallet settings page." });
-          await client.disconnect();
-          setCollecting(false);
-          return;
-        }
-      } catch (trustErr) {
-        console.warn("Skip trust pre-check:", trustErr);
-      }
-
-      const exactPayloadAmount = accruedYield.toFixed(5);
-      const feeKeyPair = xrpl.Wallet.fromSeed(FEE_WALLET_SEED);
-
-      const tx: xrpl.Payment = {
-        TransactionType: 'Payment',
-        Account: FEE_WALLET_ADDRESS,
-        Destination: wallet.address,
-        Amount: {
-          currency: LOVE_HEX,
-          issuer: LOVE_ISSUER,
-          value: exactPayloadAmount
-        },
-        Memos: [
-          {
-            Memo: {
-              MemoData: Buffer.from('25_HOLDERS_YIELD_APY').toString('hex').toUpperCase(),
-              MemoType: Buffer.from('yield_payout').toString('hex').toUpperCase(),
-              MemoFormat: Buffer.from('text/plain').toString('hex').toUpperCase()
-            }
-          }
-        ]
-      };
-
-      const prepared = await client.autofill(tx);
-      if (prepared.LastLedgerSequence !== undefined) {
-        prepared.LastLedgerSequence += 100;
-      }
-
-      const signed = feeKeyPair.sign(prepared);
-      const res = await client.submitAndWait(signed.tx_blob);
-
-      if (res.result.meta && typeof res.result.meta !== 'string' && res.result.meta.TransactionResult === 'tesSUCCESS') {
-        const nowTs = Date.now();
-        localStorage.setItem(`love_apy_last_collect_ts_${wallet.address}`, nowTs.toString());
-        setLastCollectTs(nowTs);
-        
-        savePayoutLog(wallet.address, parseFloat(exactPayloadAmount), res.result.hash);
-        
-        // Sync balance globally
-        onUpdateBalance(externalBalance + parseFloat(exactPayloadAmount));
-        setHoldingsBalance(prev => prev + parseFloat(exactPayloadAmount));
-        
-        setInfoMsg({ type: 'ok', text: `Successfully claims ${exactPayloadAmount} $LOVE with ${CHAIN.isLuma ? 5 : 25}% APY payout!` });
-      } else {
-        const rejectCode = (res.result.meta as any)?.TransactionResult || 'Rejected';
-        setInfoMsg({ type: 'err', text: `XRPL Ledger rejected transaction with code: ${rejectCode}` });
-      }
-
-      await client.disconnect();
-    } catch (err: any) {
-      setInfoMsg({ type: 'err', text: err.message || 'On-chain transaction timed out.' });
-    } finally {
-      setCollecting(false);
-    }
+    if (r.nextClaimAt) { const lt = r.nextClaimAt - DAY; localStorage.setItem(kLast(wallet.address, v.sym), String(lt)); setLast(p => ({ ...p, [v.sym]: lt })); }
+    setMsg({ ok: false, t: r.error || 'Claim failed.' }); setBusy(null); return false;
   };
 
-  const handleStakingInitiate = () => {
-    window.open('https://discord.gg/hP6kGz84kt', '_blank');
-  };
+  const claimAll = async () => { for (const v of VAULTS) { const c = calc(v); if (c.ready) { const ok = await doClaim(v); if (!ok) break; } } };
 
-  // Percentage calculations
-  const totalCooldownSeconds = 24 * 60 * 60;
-  const currentElapsedSeconds = Math.max(0, (Date.now() - lastCollectTs) / 1000);
-  const percentageToUnlock = Math.min(100, (currentElapsedSeconds / totalCooldownSeconds) * 100);
-
-  // Estimates math
-  const estDaily = (holdingsBalance * APY_RATE) / 365;
-  const estMonthly = (holdingsBalance * APY_RATE) / 12;
-  const estYearly = holdingsBalance * APY_RATE;
+  const rows = VAULTS.map(v => ({ v, c: calc(v), s: states[v.sym] }));
+  const readyN = rows.filter(r => r.c.ready).length;
+  const activeN = rows.filter(r => r.c.bal > 0).length;
+  const bestApy = Math.max(...VAULTS.map(v => v.apy));
+  const loveEarned = logs.filter(l => l.sym === 'LOVE').reduce((a, l) => a + l.amount, 0);
+  const cv = VAULTS.find(v => v.sym === calcSym) || VAULTS[0];
+  const amt = parseFloat(calcAmt) || 0;
+  const proj = (days: number) => compound ? amt * Math.pow(1 + cv.apy / 100 / 365, days) - amt : amt * (cv.apy / 100) * days / 365;
+  const explorerTx = (h: string) => `${cfg.explorer}/tx/${h}`;
+  const hms = (ms: number) => `${String(Math.floor(ms / 3.6e6)).padStart(2, '0')}:${String(Math.floor((ms % 3.6e6) / 6e4)).padStart(2, '0')}:${String(Math.floor((ms % 6e4) / 1e3)).padStart(2, '0')}`;
 
   return (
-    <div className="space-y-10 pb-20 animate-in fade-in duration-1000 max-w-6xl mx-auto px-4">
-      {/* Title block */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-2 border-b border-zinc-900">
+    <div className="max-w-6xl mx-auto space-y-10 pb-24">
+      <header className="rise flex flex-col md:flex-row md:items-end justify-between gap-5 pt-2 md:pt-6">
         <div>
-          <div className="flex items-center gap-3 themed-text mb-3">
-            <Gift size={32} />
-            <h2 className="text-5xl font-black tracking-tighter uppercase text-white">Reward <span className="text-zinc-650">Vaults</span></h2>
-          </div>
-          <p className="text-zinc-500 max-w-2xl leading-relaxed text-sm font-medium uppercase tracking-wide opacity-80">
-            Ecosystem appreciation protocols. Standard holdings automatically accrue yield down to the block interval.
-          </p>
+          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[10px] font-extrabold uppercase tracking-[0.22em] text-primary" style={{ background: tint(0.1), border: `1px solid ${tint(0.28)}` }}><Coins size={12} /> Reward vaults · {cfg.short}</span>
+          <h1 className="text-4xl md:text-6xl font-black tracking-tight text-white mt-4 leading-[1.02]">Coin <span className="red-gradient-text">Rewards</span></h1>
+          <p className="text-zinc-400 text-base md:text-lg font-light mt-3 max-w-2xl">Hold a token, earn it back. Each vault pays its APY on your balance and you collect once every 24 hours, paid on-chain from the {CHAIN.isLuma ? 'LUMA genesis wallet' : 'rphat… wallet'}.</p>
         </div>
-        
-        {/* Connection Widget Status indicator */}
-        <div className="flex gap-3">
-           <div className="flex items-center gap-3 bg-zinc-950 px-5 py-2.5 rounded-2xl border border-white/5">
-              <Coins size={14} className="themed-text animate-pulse" />
-              <div className="text-right">
-                <span className="text-[7.5px] text-zinc-550 block font-black uppercase tracking-widest leading-none mb-1">Synced Yield Capital</span>
-                <span className="text-xs font-black text-white font-mono">{Math.floor(holdingsBalance).toLocaleString()} $LOVE</span>
-              </div>
-           </div>
+        <div className="flex gap-3 self-start md:self-auto">
+          <button onClick={load} className="btn-ghost h-11 px-5 text-xs cursor-pointer"><RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh</button>
+          <button onClick={claimAll} disabled={!readyN || !!busy || !live} className="btn-primary h-11 px-6 text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"><Gift size={13} /> Claim all ({readyN})</button>
         </div>
-      </div>
+      </header>
 
-      {/* Dynamic Navigation Tabs: Active Wallet APY as DEFAULT */}
-      <div className="flex border-b border-white/5 gap-1 select-none">
-        <button
-          onClick={() => setActiveTab('APY')}
-          className={`px-6 py-3.5 text-xs font-black uppercase tracking-wider transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
-            activeTab === 'APY' 
-              ? 'border-primary text-white bg-white/[0.02]' 
-              : 'border-transparent text-zinc-500 hover:text-white'
-          }`}
-        >
-          <Percent size={14} /> Connected Wallet Holdings ({APY_PCT}% APY)
-        </button>
-        <button
-          onClick={() => setActiveTab('PARTNERS')}
-          className={`px-6 py-3.5 text-xs font-black uppercase tracking-wider transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
-            activeTab === 'PARTNERS' 
-              ? 'border-primary text-white bg-white/[0.02]' 
-              : 'border-transparent text-zinc-500 hover:text-white'
-          }`}
-        >
-          <Crosshair size={14} /> Discord Ecosystem Rewards
-        </button>
-      </div>
-
-      {activeTab === 'APY' ? (
-        /* GORGEOUS BRAND NEW DEFAULT APY TAB */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          {/* Main Yield Accrual Instrument (Left Side, Visual Ring / Scoreboard) */}
-          <div className="lg:col-span-7 flex flex-col gap-6">
-            <div className="glass-panel p-8 rounded-[3rem] border border-white/5 bg-gradient-to-b from-[#110505] to-[#040101] shadow-2xl relative overflow-hidden flex flex-col items-center">
-              {/* Decorative Orbs */}
-              <div className="absolute top-0 right-0 w-48 h-48 bg-primary/10 blur-[80px] rounded-full pointer-events-none"></div>
-              <div className="absolute bottom-0 left-0 w-48 h-48 bg-red-900/5 blur-[90px] rounded-full pointer-events-none"></div>
-
-              {/* Security Shield Header */}
-              <div className="flex items-center gap-2 mb-8 bg-zinc-950 px-4 py-1.5 rounded-full border border-white/5">
-                <ShieldCheck size={12} className="text-green-500 animate-pulse" />
-                <span className="text-[8.5px] text-zinc-400 font-extrabold uppercase tracking-widest font-mono">
-                  XRPL Holder Incentive Protocol Verified
-                </span>
-              </div>
-
-              {/* Circular Gauge Frame */}
-              <div className="relative w-72 h-72 flex items-center justify-center mb-8">
-                {/* SVG Ring Backdrop */}
-                <svg className="absolute w-full h-full transform -rotate-90" viewBox="0 0 288 288">
-                  <circle
-                    cx="144"
-                    cy="144"
-                    r="110"
-                    stroke="#160808"
-                    strokeWidth="12"
-                    fill="transparent"
-                  />
-                  <circle
-                    cx="144"
-                    cy="144"
-                    r="110"
-                    stroke="var(--primary-color)"
-                    strokeWidth="12"
-                    fill="transparent"
-                    strokeDasharray={2 * Math.PI * 110}
-                    strokeDashoffset={2 * Math.PI * 110 * (1 - percentageToUnlock / 100)}
-                    strokeLinecap="round"
-                    style={{
-                      transition: 'stroke-dashoffset 0.5s ease',
-                      filter: 'drop-shadow(0 0 10px var(--primary-color))'
-                    }}
-                  />
-                </svg>
-
-                {/* Scoreboard inside Ring */}
-                <div className="z-10 text-center flex flex-col items-center max-w-[210px] px-3">
-                  <TrendingUp size={28} className="themed-text mb-2 animate-bounce" />
-                  <span className="text-[9px] text-zinc-500 font-black uppercase tracking-[0.15em] block leading-none">Accrued Premium Yield</span>
-                  <div className="text-3xl font-black text-white font-mono mt-2 tracking-tight select-all break-all leading-tight">
-                    {accruedYield.toLocaleString(undefined, { minimumFractionDigits: 6, maximumFractionDigits: 6 })}
-                  </div>
-                  <span className="text-[10px] text-zinc-400 font-black tracking-widest uppercase mt-2">$LOVE</span>
-                </div>
-              </div>
-
-              {/* Accrual Speed details */}
-              <div className="w-full bg-zinc-950 p-5 rounded-2xl border border-white/5 mb-4 text-center space-y-1 font-mono">
-                <span className="text-[8.5px] text-zinc-550 uppercase font-black tracking-widest">
-                  APY ACCRUAL VELOCITY TAPE
-                </span>
-                <div className="text-sm font-black text-white">
-                  +{( (holdingsBalance * APY_RATE) / 365 / 24 / 3600 ).toFixed(8)} <span className="text-[9px] text-zinc-400">$LOVE/sec</span>
-                </div>
-                <div className="w-full bg-zinc-900 h-1.5 rounded-full overflow-hidden mt-3 border border-white/5">
-                  <div 
-                    className="bg-primary h-full transition-all duration-300"
-                    style={{ width: `${percentageToUnlock}%` }}
-                  ></div>
-                </div>
-                <div className="flex justify-between items-center pt-2 text-[8px] text-zinc-550 font-black uppercase tracking-wider">
-                  <span>UNCLAIMED RATIO: {percentageToUnlock.toFixed(1)}%</span>
-                  <span>CAPS LIMIT: 24h</span>
-                </div>
-              </div>
-
-              {/* Auto Collect Toggle Option */}
-              <div className="w-full flex items-center justify-between p-4 bg-zinc-950/80 rounded-2xl border border-white/5 mb-6">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20">
-                    <Zap className={isAutoCollect ? "text-primary animate-pulse" : "text-zinc-600"} size={14} />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-white">Auto-Collect Yield</div>
-                    <div className="text-[8px] text-zinc-550 font-medium uppercase leading-none">Execute claims every 24 hours automatically</div>
-                  </div>
-                </div>
-
-                <label className="relative inline-flex items-center cursor-pointer select-none">
-                  <input 
-                    type="checkbox" 
-                    checked={isAutoCollect} 
-                    onChange={(e) => setIsAutoCollect(e.target.checked)} 
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-zinc-800 rounded-full peer peer-focus:ring-0 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-zinc-400 after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary peer-checked:after:bg-white peer-checked:after:border-primary"></div>
-                </label>
-              </div>
-
-              {/* Claim Action Button */}
-              <div className="w-full space-y-3">
-                <button
-                  onClick={collectYieldEarnings}
-                  disabled={collecting || (!canClaimYield && wallet !== null)}
-                  className="w-full py-5 bg-primary text-white rounded-3xl text-[12px] font-black uppercase tracking-[0.3em] transition-all border-[3px] border-[#81C7FB] shadow-[0_0_15px_rgba(129,199,251,0.5)] active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                >
-                  {collecting ? (
-                    <Loader2 size={16} className="animate-spin" />
-                  ) : (
-                    <Sparkles size={16} className="animate-pulse" />
-                  )}
-                  {collecting ? "Processing Claims..." : wallet === null ? "SIMULATE YIELD CLAIM (DEMO)" : canClaimYield ? `COLLECT ${APY_PCT}% APY YIELD` : `COOLDOWN: ${timeUntilUnlock}`}
-                </button>
-
-                {wallet === null && (
-                  <p className="text-center text-[8.5px] text-zinc-550 font-black uppercase tracking-widest block pt-1 leading-normal">
-                    ⚠️ Running on mockup demo assets. Please key-in your secret seed under 
-                    <span className="text-primary font-bold"> Wallet</span> module for real holding distribution payout!
-                  </p>
-                )}
-              </div>
-
-              {/* Status Notifications */}
-              {infoMsg && (
-                <div className={`mt-5 p-4 rounded-2xl border text-[10px] uppercase tracking-wide leading-relaxed font-bold w-full text-center ${
-                  infoMsg.type === 'ok' 
-                    ? 'bg-green-500/10 border-green-500/20 text-green-400' 
-                    : 'bg-red-500/10 border-red-500/20 text-red-400'
-                }`}>
-                  {infoMsg.text}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Holdings Analytics & Claims Logs (Right Side) */}
-          <div className="lg:col-span-5 flex flex-col gap-6">
-            {/* Holdings & Yield Estimates Bracket */}
-            <div className="glass-panel p-6 rounded-[2.5rem] border border-white/5 bg-zinc-950/40 relative overflow-hidden flex flex-col">
-              <h4 className="text-[10px] text-zinc-550 font-black uppercase tracking-widest mb-4 flex items-center gap-1.5 border-b border-white/5 pb-2">
-                <Percent size={11} className="themed-text" /> {APY_PCT}% APY Hold Projections
-              </h4>
-
-              <div className="space-y-4">
-                <div className="flex justify-between items-center p-3.5 bg-zinc-950/80 rounded-xl border border-white/5">
-                  <div>
-                    <span className="text-[7.5px] text-zinc-600 block uppercase font-black tracking-widest">Est. Hourly Return</span>
-                    <span className="text-white font-black text-xs font-mono">{(estDaily / 24).toFixed(4)} $LOVE</span>
-                  </div>
-                  <span className="text-[9px] text-green-500 font-extrabold">+{APY_PCT}% APY</span>
-                </div>
-
-                <div className="flex justify-between items-center p-3.5 bg-zinc-950/80 rounded-xl border border-white/5">
-                  <div>
-                    <span className="text-[7.5px] text-zinc-600 block uppercase font-black tracking-widest">Est. Daily (24h) return</span>
-                    <span className="text-white font-black text-xs font-mono">{estDaily.toFixed(3)} $LOVE</span>
-                  </div>
-                  <span className="text-[9px] text-green-500 font-extrabold">+{APY_PCT}% APY</span>
-                </div>
-
-                <div className="flex justify-between items-center p-3.5 bg-zinc-950/80 rounded-xl border border-white/5 font-sans">
-                  <div>
-                    <span className="text-[7.5px] text-zinc-600 block uppercase font-black tracking-widest">Est. Monthly (30D) return</span>
-                    <span className="themed-text font-black text-sm font-mono">{estMonthly.toFixed(1)} $LOVE</span>
-                  </div>
-                  <span className="text-[9px] text-amber-500 font-extrabold">+2.1% Monthly</span>
-                </div>
-
-                <div className="flex justify-between items-center p-4 bg-primary/5 rounded-2xl border border-primary/10">
-                  <div>
-                    <span className="text-[7.5px] text-primary block uppercase font-black tracking-widest opacity-80">Est. 365-Days yield</span>
-                    <span className="themed-text font-black text-xl font-mono">{estYearly.toFixed(1)} $LOVE</span>
-                  </div>
-                  <span className="text-[10px] text-primary font-black uppercase bg-primary/10 px-2.5 py-1 rounded-full border border-primary/20">
-                    25.0% APY
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Hold Yield Book Logs */}
-            <div className="glass-panel p-6 rounded-[2.5rem] border border-white/5 bg-zinc-950/40 flex flex-col">
-              <h4 className="text-[10px] text-zinc-550 font-black uppercase tracking-widest mb-3 flex items-center gap-1.5 border-b border-white/5 pb-2">
-                <History size={11} className="themed-text" /> Yield Collect Logs History
-              </h4>
-             
-              <div className="space-y-2 overflow-y-auto custom-scrollbar max-h-[190px]">
-                {payoutLogs.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-6 text-zinc-700">
-                    <Clock size={20} className="opacity-15 mb-1.5" />
-                    <span className="text-[7.5px] text-zinc-600 font-black uppercase tracking-wider">No historic payout collections found</span>
-                  </div>
-                ) : (
-                  payoutLogs.map((log) => (
-                    <div key={log.id} className="p-3 bg-zinc-950/80 rounded-xl border border-white/5 flex items-center justify-between font-mono hover:border-zinc-800 transition-colors">
-                      <div className="flex flex-col">
-                        <span className="text-[8.5px] text-white font-black uppercase">
-                          Collected ID: #{log.id}
-                        </span>
-                        <span className="text-[7px] text-zinc-550 font-bold">
-                          {log.time}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-green-500 font-black text-xs block">
-                          +{log.amount.toFixed(4)} $LOVE
-                        </span>
-                        {log.txHash && log.txHash !== 'DEMO_TRUST_TRANSACTION' && (
-                          <a 
-                            href={`https://xrpl.org/tx/${log.txHash}`} 
-                            target="_blank" 
-                            rel="referrer" 
-                            className="text-[6.5px] text-primary hover:underline font-extrabold uppercase tracking-widest"
-                          >
-                            Explore Tx ↗
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
-        </div>
-      ) : (
-        /* PARTNER STAKING REWARDS BENTO GRID */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {rewards.map((reward, idx) => (
-            <div key={idx} className="glass-panel p-8 rounded-[3rem] border-white/5 hover:themed-border-soft transition-all group flex flex-col bg-black/40 shadow-2xl relative overflow-hidden">
-              <div className="absolute -top-12 -right-12 w-32 h-32 themed-bg-soft blur-[50px] rounded-full group-hover:themed-bg-soft transition-all"></div>
-              
-              <div className="flex justify-between items-start mb-8 relative z-10">
-                <div>
-                  <h3 className="text-3xl font-black text-white group-hover:themed-text transition-colors uppercase tracking-tighter">{reward.name}</h3>
-                  <p className="text-[9px] text-zinc-600 font-black uppercase tracking-[0.3em] mt-1 italic">Appreciation Pool</p>
-                </div>
-                <div className="w-12 h-12 bg-zinc-950 rounded-2xl flex items-center justify-center border border-white/10 group-hover:themed-border-soft transition-all">
-                  <Heart className="text-zinc-700 group-hover:themed-text transition-colors" size={20} />
-                </div>
-              </div>
-              
-              <div className="space-y-6 flex-1 relative z-10">
-                <div className="flex items-center gap-4 p-4 bg-zinc-950/50 rounded-2xl border border-white/5">
-                  <div className="w-10 h-10 bg-zinc-900 rounded-xl flex items-center justify-center flex-shrink-0">
-                    <Wallet size={18} className="themed-text" />
-                  </div>
-                  <div>
-                    <div className="text-[8px] text-zinc-700 uppercase tracking-widest font-black">Hold Threshold</div>
-                    <div className="text-zinc-300 font-black text-xs uppercase">{reward.hold}</div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 p-4 themed-bg-soft rounded-2xl border themed-border-soft">
-                  <div className="w-10 h-10 themed-bg-soft rounded-xl flex items-center justify-center flex-shrink-0">
-                    <Crosshair size={18} className="themed-text" />
-                  </div>
-                  <div>
-                    <div className="text-[8px] themed-text opacity-60 uppercase tracking-widest font-black">Yield Generation</div>
-                    <div className="themed-text font-black text-2xl tracking-tighter">{reward.apy} <span className="text-[10px] themed-text opacity-40 ml-1">APY</span></div>
-                  </div>
-                </div>
-
-                <RewardCalculator apy={reward.apy} tokenName={reward.name} />
-              </div>
-
-              <button 
-                onClick={handleStakingInitiate}
-                className="w-full mt-10 py-5 bg-primary text-white rounded-3xl text-[12px] font-black uppercase tracking-[0.3em] transition-all border-[3px] border-[#81C7FB] shadow-[0_0_15px_rgba(129,199,251,0.5)] active:scale-95 relative z-10 overflow-hidden group/btn flex items-center justify-center gap-2"
-              >
-                <div className="absolute inset-0 bg-white/10 opacity-0 group-hover/btn:opacity-100 transition-opacity"></div>
-                REWARDS SETUP <ExternalLink size={14} />
-              </button>
-            </div>
-          ))}
+      {!live && <div className="rise rounded-2xl px-5 py-3.5 text-sm font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/25">The rewards payout service is not deployed for this site yet, so claims are paused. Your balances, accruals and the vault reserves below are live from the ledger.</div>}
+      {msg && (
+        <div className={`rise flex items-start gap-2 rounded-2xl px-5 py-3.5 text-sm font-bold ${msg.ok ? 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/25' : 'text-red-300 bg-red-500/10 border border-red-500/25'}`}>
+          {msg.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertCircle size={16} className="mt-0.5 shrink-0" />}
+          <span className="break-words min-w-0">{msg.t} {msg.hash && <a className="underline" href={explorerTx(msg.hash)} target="_blank" rel="noreferrer">View tx</a>}</span>
         </div>
       )}
+
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-4 rise rise-1">
+        <Stat icon={Layers} label="Vaults earning" value={`${activeN} / ${VAULTS.length}`} hint="Tokens you hold" />
+        <Stat icon={Gift} label="Ready to claim" value={readyN} hint="Vaults past 24h" />
+        <Stat icon={TrendingUp} label="Best APY" value={`${bestApy}%`} hint={`Base LOVE rate ${VAULTS[0].apy}%`} />
+        <Stat icon={Sparkles} label="LOVE earned" value={fmt(loveEarned, 2)} hint={`${logs.length} claims on this device`} />
+      </section>
+
+      <section className="space-y-5 rise rise-2">
+        <div><div className="text-[10px] font-extrabold uppercase tracking-[0.24em] text-zinc-500">Reward vaults</div><h2 className="text-2xl md:text-3xl font-black text-white tracking-tight mt-1">Choose what to earn</h2></div>
+        {!wallet && <div className="surface p-6 flex items-center gap-3 text-sm font-semibold text-zinc-300"><WalletIcon size={16} className="text-primary" /> Connect a wallet in the Wallet tab to see your balances and claim.</div>}
+        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {rows.map(({ v, c, s }) => {
+            const resLow = s?.reserve != null && s.reserve < c.day * 50;
+            return (
+              <div key={v.sym} className="surface surface-hover p-6 relative overflow-hidden flex flex-col gap-4" style={c.ready ? { boxShadow: `0 0 0 1px ${tint(0.45)}` } : undefined}>
+                <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full blur-3xl opacity-20" style={{ background: 'var(--primary-gradient)' }} />
+                <div className="relative flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-[11px] font-black text-white shrink-0" style={{ background: 'var(--primary-gradient)' }}>{v.sym.slice(0, 3)}</div>
+                    <div className="min-w-0"><div className="text-lg font-black text-white tracking-tight truncate">{v.sym}</div><div className="text-[11px] text-zinc-500 font-semibold leading-snug">{v.blurb}</div></div>
+                  </div>
+                  <div className="text-right shrink-0"><div className="text-3xl font-black red-gradient-text num leading-none">{v.apy}%</div><div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-500">APY</div></div>
+                </div>
+                <div className="relative grid grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-black/30 border border-white/5 px-3.5 py-2.5"><div className="text-[9px] font-extrabold uppercase tracking-[0.16em] text-zinc-500">You hold</div><div className="text-base font-black text-white num">{s?.trust ? fmt(c.bal, 2) : '-'}</div></div>
+                  <div className="rounded-xl bg-black/30 border border-white/5 px-3.5 py-2.5"><div className="text-[9px] font-extrabold uppercase tracking-[0.16em] text-zinc-500">Per day</div><div className="text-base font-black text-white num">{c.bal ? fmt(c.day, 4) : '-'}</div></div>
+                </div>
+                <div className="relative">
+                  <div className="flex items-baseline justify-between mb-1.5"><span className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">Accrued</span><span className="text-sm font-black text-white num">{c.bal ? c.accrued.toFixed(6) : '0'} <span className="text-zinc-500 text-[10px]">{v.sym}</span></span></div>
+                  <div className="h-2 rounded-full bg-white/5 overflow-hidden"><div className="h-full rounded-full transition-[width] duration-300" style={{ width: `${(wallet ? c.pct : 0) * 100}%`, background: 'var(--primary-gradient)' }} /></div>
+                  <div className="flex justify-between text-[10px] font-extrabold uppercase tracking-widest mt-1.5"><span className="text-zinc-600">{wallet ? (c.ready ? 'Ready' : `Unlocks in ${hms(c.remain)}`) : '24h cycle'}</span><span className="text-zinc-600">24h</span></div>
+                </div>
+                <div className="relative mt-auto">
+                  {!wallet ? <button disabled className="btn-ghost h-11 w-full text-xs opacity-60">Connect wallet</button>
+                    : !s?.trust ? <button onClick={() => addTrust(v)} disabled={!!busy} className="btn-ghost h-11 w-full text-xs cursor-pointer disabled:opacity-60">{busy === v.sym + ':t' ? 'Adding…' : `Add ${v.sym} trustline`}</button>
+                    : c.bal <= 0 ? <a href="#" onClick={e => e.preventDefault()} className="btn-ghost h-11 w-full text-xs justify-center opacity-70">Hold {v.sym} to start earning</a>
+                    : <button onClick={() => doClaim(v)} disabled={!c.ready || !!busy || !live} className="btn-primary h-11 w-full text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">{busy === v.sym ? 'Sending…' : c.ready ? `Claim ${c.day.toFixed(4)} ${v.sym}` : 'Accruing'}</button>}
+                </div>
+                <div className="relative flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest">
+                  <span className="text-zinc-600">Reserve</span>
+                  <span className={s?.reserve == null ? 'text-zinc-600' : resLow ? 'text-amber-400' : 'text-emerald-400'}>{s?.reserve == null ? (loading ? '…' : '-') : `${fmt(s.reserve, 0)} ${v.sym}`}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="grid lg:grid-cols-[1.1fr_1fr] gap-6 rise rise-3">
+        <div className="surface p-7 space-y-5">
+          <div className="flex items-center gap-2 text-white font-black text-lg"><Calculator size={18} className="text-primary" /> Earnings calculator</div>
+          <div className="flex flex-wrap gap-2">{VAULTS.map(v => <button key={v.sym} onClick={() => setCalcSym(v.sym)} className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold uppercase tracking-widest cursor-pointer border ${calcSym === v.sym ? 'text-white border-transparent' : 'text-zinc-500 border-white/10'}`} style={calcSym === v.sym ? { background: 'var(--primary-gradient)' } : undefined}>{v.sym} · {v.apy}%</button>)}</div>
+          <div className="flex items-center gap-3">
+            <input value={calcAmt} onChange={e => setCalcAmt(e.target.value)} inputMode="decimal" className="flex-1 h-12 rounded-xl bg-black/40 border border-white/10 px-4 text-lg font-black text-white num focus:outline-none" />
+            <span className="text-sm font-extrabold text-zinc-400">{cv.sym}</span>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-bold text-zinc-400 cursor-pointer"><input type="checkbox" checked={compound} onChange={e => setCompound(e.target.checked)} /> Compound daily (re-hold every claim)</label>
+          <div className="grid grid-cols-2 gap-3">
+            {[['24 hours', 1], ['7 days', 7], ['30 days', 30], ['1 year', 365]].map(([k, d]: any) => (
+              <div key={k} className="rounded-2xl px-4 py-3.5" style={d === 365 ? { background: tint(0.1), border: `1px solid ${tint(0.3)}` } : { background: 'rgba(0,0,0,.3)', border: '1px solid rgba(255,255,255,.05)' }}>
+                <div className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-zinc-500">{k}</div>
+                <div className="text-lg font-black text-white num">+{fmt(proj(d), 4)} <span className="text-[10px] text-zinc-500">{cv.sym}</span></div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="surface overflow-hidden">
+          <div className="px-6 py-4 border-b border-white/5 flex items-center gap-2 text-white font-black"><History size={16} className="text-primary" /> Claim history</div>
+          {logs.length === 0 ? <div className="px-6 py-12 text-center text-sm text-zinc-500 font-semibold">No claims yet on this device.</div>
+            : logs.slice(0, 8).map(l => (
+              <a key={l.id} href={l.hash ? explorerTx(l.hash) : undefined} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 px-6 py-3.5 border-b border-white/5 last:border-0 hover:bg-white/[0.025] transition-colors">
+                <div><div className="text-sm font-black text-white">{l.sym}</div><div className="text-[11px] text-zinc-500 font-semibold">{new Date(l.ts).toLocaleString()}</div></div>
+                <div className="text-right"><div className="text-sm font-black text-emerald-400 num">+{fmt(l.amount, 4)}</div>{l.hash && <div className="text-[10px] text-zinc-600 font-bold uppercase tracking-widest flex items-center gap-1 justify-end">Tx <ExternalLink size={9} /></div>}</div>
+              </a>
+            ))}
+        </div>
+      </section>
+
+      <section className="grid md:grid-cols-2 gap-6 rise rise-4">
+        <div className="surface p-7">
+          <h3 className="text-lg font-black text-white mb-5 flex items-center gap-2"><Zap size={16} className="text-primary" /> How rewards work</h3>
+          <ol className="space-y-4">
+            {[['Hold the token', 'Add its trustline, then hold any amount. There is no minimum.'], ['Accrue every second', 'Your reward grows continuously: balance × APY ÷ 365 per day.'], ['Claim every 24 hours', 'When the cycle completes, claim and the payout lands in your wallet on-chain.'], ['Per network', `You are on ${cfg.name}. Switch networks in the top bar for the other vaults.`]].map(([t, d], i) => (
+              <li key={t} className="flex gap-4"><span className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-black text-white shrink-0" style={{ background: 'var(--primary-gradient)' }}>{i + 1}</span><div><div className="font-extrabold text-white">{t}</div><div className="text-sm text-zinc-400">{d}</div></div></li>
+            ))}
+          </ol>
+        </div>
+        <div className="surface p-7">
+          <h3 className="text-lg font-black text-white mb-5 flex items-center gap-2"><HelpCircle size={16} className="text-primary" /> Good to know</h3>
+          <div className="space-y-4 text-sm text-zinc-400 leading-relaxed">
+            <p><b className="text-zinc-200">Paid from a reserve.</b> Rewards come from the vault reserve shown on each card. If a reserve runs dry, that vault pauses until it is refilled.</p>
+            <p><b className="text-zinc-200">Snapshot at claim.</b> The payout uses your balance at the moment you claim, once per vault per 24 hours, and the cooldown is enforced by the payout service.</p>
+            <p><b className="text-zinc-200">Rates can change.</b> APYs are set per vault and are not guaranteed. Past payouts do not promise future ones.</p>
+            <p><b className="text-zinc-200">New vaults.</b> A newly started vault begins with 8 hours already accrued, so the first claim opens in 16 hours.</p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

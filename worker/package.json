@@ -1,0 +1,1 @@
+{ "name": "lovecoin-payout-worker", "private": true, "type": "module", "scripts": { "build": "esbuild src/index.js --bundle --format=esm --platform=browser --outfile=dist/worker.js --minify", "deploy": "wrangler deploy" }, "dependencies": { "xrpl": "^4.0.0" }, "devDependencies": { "esbuild": "^0.21.0", "wrangler": "^3.0.0" } }

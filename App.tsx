@@ -243,7 +243,7 @@ const App: React.FC = () => {
             />
           </XrplOnlyGate>
         );
-      case AppView.LOVE_FAUCET: return <XrplOnlyGate name="The LOVE Faucet" onNavigate={handleNavigate}><LoveFaucet onUpdateBalance={syncBalance} /></XrplOnlyGate>;
+      case AppView.LOVE_FAUCET: return <LoveFaucet onUpdateBalance={syncBalance} />;
       case AppView.LOVEPRIZE: return <LoveGames defaultTab="scratchers" onUpdateBalance={syncBalance} currentTheme={currentTheme} />;
       case AppView.LOVE_GAMES:
       case AppView.BLACKJACK_LOVE:

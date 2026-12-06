@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   FileText, Shield, Zap, Heart, Globe, Coins, Lock, Landmark, Orbit, Repeat, Droplets, Gamepad2, PawPrint, Bot,
-  Flower2, Activity, Binary, Banknote, TrendingUp, ShieldCheck, Printer, ChevronRight, Layers, Flame, Network, Wallet as WalletIcon,
+  Flower2, Activity, Binary, Banknote, TrendingUp, ShieldCheck, Printer, Download, ChevronRight, Layers, Flame, Network, Wallet as WalletIcon,
 } from 'lucide-react';
 import { useNetwork, NETWORKS, LUMA_TOKENS, LUMA_GENESIS_WALLET } from '../services/network';
 import { CopyField } from './ui';
@@ -120,8 +120,8 @@ const Whitepaper: React.FC = () => {
     ['Recommended wallet', xrpl.walletLabel, luma.walletLabel],
   ];
 
-  const rewardsXrpl = [['LOVE', '100%'], ['UNIONCOIN', '100%'], ['JOY', '100%'], ['ROBIN', '100%'], ['GOLDPEPE', '100%'], ['DRIPPED', '10%']];
-  const rewardsLuma = [['LOVE', '5%'], ['AIX', '5%'], ['UNION', '5%'], ['BONSAI', '5%']];
+  const rewardsXrpl = [['UNIONCOIN', '100%'], ['JOY', '100%'], ['ROBIN', '100%'], ['GOLDPEPE', '100%'], ['DRIPPED', '10%']];
+  const rewardsLuma = [['AIX', '5%'], ['UNION', '5%'], ['BONSAI', '5%']];
 
   const products = [
     { icon: LayoutIcon, title: 'Dashboard & Portfolio', text: 'Live ledger status, per-token price, 24h PNL, volume and market cap read straight from AMM pools, plus a wallet-wide portfolio view.' },
@@ -148,6 +148,71 @@ const Whitepaper: React.FC = () => {
     ['2031', 'Final treasury maturity unlock', 'Targeted'],
   ];
 
+
+  const buildMarkdown = () => {
+    const L = (rows: string[][]) => rows.map(r => '| ' + r.join(' | ') + ' |').join('\n');
+    return `# LoveCoin Network Whitepaper v4.0 (${isLuma ? 'LUMA' : 'XRPL'} edition)
+
+*The Heart of XRPL: a free-to-hold appreciation token on two ledgers.*
+
+## 1. Abstract
+LoveCoin ($LOVE) began as a way to say thank you on-chain. Today it is a multichain ecosystem: a token, a trading venue, a rewards engine, a games arcade and a charity pipeline, all driven by one wallet.
+
+## 2. Origin and vision
+- **Born from kindness.** Launched on the XRP Ledger in September 2021 as a free token of value.
+- **A living ecosystem.** PetPals, JOY AI, LOVE Games, Coin Rewards and partner tokens grew around the coin.
+- **One love, two ledgers.** LOVE lives on the XRP Ledger and on LUMA, a faster XRPL-protocol network built by BONSAI.
+
+## 3. Two ledgers
+| Property | XRP Ledger | LUMA |
+|---|---|---|
+${L(compare.slice(1).map(r => [r[0], r[1], r[2]]))}
+
+## 4. The LOVE token
+Fixed supply of 1,000,000,000 LOVE: 600M circulating (60%), 250M treasury lock (25%), 150M charity reserve (15%). A trustline to the issuer is required to hold LOVE.
+
+## 5. Treasury and vault
+Created Sep 12, 2021. Maturity 3,652 days. Escrow ID XRPL-LCN-9128. Governance: quadratic voting. Multi-signature control by the Foundation and Community Council.
+
+Usage rights: Charity matching 30%, Development 25%, Ecosystem grants 25%, Liquidity pools 20%.
+Strategic allocations: Charity pool 50%, Marketing and PR 25%, Community rewards 15%, Dev operations 10%.
+
+## 6. Coin Rewards
+LOVE holdings earn 25% APY on XRPL and 5% on LUMA, with no minimum balance.
+Partner vaults (XRPL): ${rewardsXrpl.map(r => r[0] + ' ' + r[1]).join(', ')}.
+Partner vaults (LUMA): ${rewardsLuma.map(r => r[0] + ' ' + r[1]).join(', ')}.
+
+## 7. Ecosystem tokens
+UNIONCOIN, DRIPPED, JOY, ROBIN and GOLDPEPE trade against XRP on XRPL. On LUMA mainnet: ${LUMA_TOKENS.map(t => t.symbol + (t.supply ? ' (' + t.supply + ')' : ' (pegged $1.00)')).join(', ')}.
+
+## 8. Products
+${products.map(p => '- **' + p.title + '.** ' + p.text).join('\n')}
+
+## 9. LUMA and the bridge
+Native token LUMA, genesis supply 10,000,000,000, mainnet port 4242, testnet port 4243, account reserve 1 LUMA, wallet activation 1 LUMA from genesis, flat 1% bridge fee, XRPL (rippled fork) protocol base. LUMA USD is pegged at $1.00 and backed by LUMA burned at market price. Genesis wallet: ${LUMA_GENESIS_WALLET}
+
+## 10. Security and transparency
+Non-custodial keys, node failover on both networks, multi-signature treasury, open on-chain data.
+
+## 11. Roadmap
+${roadmap.map(r => '- ' + r[0] + ': ' + r[1] + ' (' + r[2] + ')').join('\n')}
+
+## 12. Disclosures
+Information only, not financial, legal or tax advice. Digital assets are volatile; reward rates and market figures are not guarantees. LUMA is operated by BONSAI with a centralized core. Games are free-play unless a payout service is connected. Verify issuer addresses on the explorer before creating a trustline.
+
+LOVE issuer (XRPL): ${xrpl.loveIssuer}
+LOVE issuer (LUMA): ${luma.loveIssuer}
+`;
+  };
+  const download = async () => {
+    const data = buildMarkdown(); const filename = 'LoveCoin-Whitepaper-v4.md';
+    try {
+      const dl = await (window as any).claude?.use?.('downloads');
+      if (dl?.save) { await dl.save({ filename, data }); return; }
+    } catch {}
+    const url = URL.createObjectURL(new Blob([data], { type: 'text/markdown' }));
+    const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   return (
     <div className="max-w-7xl mx-auto pb-24 wp-root">
       <style>{`@media print{aside,.wp-noprint{display:none!important}.wp-root{max-width:100%!important}}`}</style>
@@ -162,6 +227,7 @@ const Whitepaper: React.FC = () => {
           <p className="text-zinc-300 text-lg md:text-2xl font-light max-w-3xl leading-relaxed">LoveCoin is a free-to-hold appreciation token on two ledgers, wrapped in a wallet, a DEX, rewards, games and charity giving.</p>
           <div className="flex flex-wrap justify-center gap-3 pt-2 wp-noprint">
             <button onClick={() => go('abstract')} className="btn-primary h-12 px-7 text-sm cursor-pointer">Start reading <ChevronRight size={14} /></button>
+            <button onClick={download} className="btn-ghost h-12 px-7 text-sm cursor-pointer"><Download size={14} /> Download</button>
             <button onClick={() => window.print()} className="btn-ghost h-12 px-7 text-sm cursor-pointer"><Printer size={14} /> Save as PDF</button>
           </div>
         </div>

@@ -1,930 +1,306 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Droplet, 
-  Sparkles, 
-  Zap, 
-  Clock, 
-  Coins, 
-  Lock, 
-  Unlock, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertCircle, 
-  ArrowRight, 
-  ShieldAlert,
-  ChevronDown,
-  Info,
-  ExternalLink,
-  History,
-  TrendingUp,
-  Award
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as xrpl from 'xrpl';
+import { Droplets, Sparkles, Clock, ShieldCheck, RefreshCw, ExternalLink, Crown, Coins, Users, Activity, Flame, CheckCircle2, AlertCircle, Wallet as WalletIcon, Zap, Gauge, History, HelpCircle } from 'lucide-react';
 import { CHAIN } from '../services/chain';
+import { useNetwork, NETWORKS } from '../services/network';
+import { executeWithXrplFailover } from '../services/xrplClient';
+import { openNode } from '../services/portfolio';
+import { rToL } from '../services/lumaAddr';
+import { FAUCET_URL, STANDARD_CLAIM, PREMIUM_CLAIM, COOLDOWN_MS, LOVE_HEX, XRPL_PAYOUT_WALLET, payoutAddress, fetchFaucetStats, requestClaim, FaucetStats } from '../services/faucet';
+import { saveBal } from '../services/balanceCache';
+import { CopyField } from './ui';
 
-const XRPL_SERVER = CHAIN.primaryNode;
-const LOVE_HEX = '4C4F564500000000000000000000000000000000';
-const LOVE_NORMAL = 'LOVE';
-const LOVE_ISSUER = CHAIN.loveIssuer;
+const tint = (a: number) => `rgb(var(--primary-rgb) / ${a})`;
+const compact = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}K` : n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const short = (a: string) => a ? `${a.slice(0, 7)}…${a.slice(-5)}` : '';
+const ago = (ts: number) => { const s = Math.max(0, (Date.now() - ts) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`; };
 
-// Fee Wallet (where XRP goes to, and LOVE is distributed from)
-const FEE_WALLET_ADDRESS = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
-const FEE_WALLET_SEED = ((import.meta as any).env?.VITE_FEE_WALLET_SEED || '');
+interface Props { onUpdateBalance: (n: number) => void; }
 
-interface LoveFaucetProps {
-  onUpdateBalance: (newBalance: number) => void;
-}
+const Tile: React.FC<{ icon: any; label: string; value: React.ReactNode; hint?: string }> = ({ icon: I, label, value, hint }) => (
+  <div className="surface surface-hover p-5 relative overflow-hidden">
+    <I className="absolute -right-3 -bottom-3 text-primary opacity-[0.07]" size={84} />
+    <div className="w-9 h-9 rounded-xl flex items-center justify-center text-primary mb-3" style={{ background: tint(0.12), border: `1px solid ${tint(0.28)}` }}><I size={16} /></div>
+    <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">{label}</div>
+    <div className="text-2xl font-black text-white num tracking-tight mt-0.5">{value}</div>
+    {hint && <div className="text-[11px] text-zinc-500 font-semibold mt-0.5">{hint}</div>}
+  </div>
+);
 
-const LoveFaucet: React.FC<LoveFaucetProps> = ({ onUpdateBalance }) => {
+const LoveFaucet: React.FC<Props> = ({ onUpdateBalance }) => {
+  const { cfg } = useNetwork();
   const [wallet, setWallet] = useState<xrpl.Wallet | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [shownAddr, setShownAddr] = useState('');
+  const [payout, setPayout] = useState('');
+  const [payoutShown, setPayoutShown] = useState('');
+  const [stats, setStats] = useState<FaucetStats | null>(null);
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [trust, setTrust] = useState<boolean | null>(null);
+  const [myLove, setMyLove] = useState<number | null>(null);
+  const [premium, setPremium] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [trustBusy, setTrustBusy] = useState(false);
+  const [premBusy, setPremBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string; hash?: string } | null>(null);
+  const [last, setLast] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const [tab, setTab] = useState<'all' | 'mine'>('all');
 
-  // Faucet state info
-  const [feeWalletXrpBalance, setFeeWalletXrpBalance] = useState('0');
-  const [feeWalletLoveBalance, setFeeWalletLoveBalance] = useState('0');
-  const [isPremium, setIsPremium] = useState(false);
-  const [premiumNftId, setPremiumNftId] = useState<string>('');
-  const [checkingPremium, setCheckingPremium] = useState(false);
-  
-  // Custom timer
-  const [lastClaimTime, setLastClaimTime] = useState<number | null>(null);
-  const [timeLeft, setTimeLeft] = useState<string>('');
-  const [canClaim, setCanClaim] = useState(false);
+  const lsKey = (a: string) => `love_faucet_last_${CHAIN.id}_${a}`;
+  const meKey = (a: string) => `love_faucet_me_${CHAIN.id}_${a}`;
+  const [me, setMe] = useState<{ count: number; total: number }>({ count: 0, total: 0 });
 
-  // Dropdown / Expandable sections
-  const [showStats, setShowStats] = useState(true);
-  const [showPremiumInfo, setShowPremiumInfo] = useState(true);
-  const [showHistory, setShowHistory] = useState(false);
-  const [txHistory, setTxHistory] = useState<any[]>([]);
-  const [fetchingHistory, setFetchingHistory] = useState(false);
-
-  // Premium Activation state
-  const [buyingPremium, setBuyingPremium] = useState(false);
-
-  // Auto Collect state
-  const [isAutoCollect, setIsAutoCollect] = useState<boolean>(() => {
-    return localStorage.getItem('love_faucet_auto_collect') === 'true';
-  });
-
+  // wallet
   useEffect(() => {
-    localStorage.setItem('love_faucet_auto_collect', isAutoCollect ? 'true' : 'false');
-  }, [isAutoCollect]);
-
-  // Automated list claiming routine
-  useEffect(() => {
-    if (!wallet || !isAutoCollect) return;
-
-    const runAutoCollectCheck = async () => {
-      if (canClaim && !loading) {
-        console.log("Auto-Collect loop initiated standard claim...");
-        await claimFaucet();
-      }
-    };
-
-    runAutoCollectCheck();
-    const interval = setInterval(runAutoCollectCheck, 15000);
-
-    return () => clearInterval(interval);
-  }, [wallet, canClaim, isAutoCollect, loading]);
-
-  // Auto-fill resilient sequence helper
-  const autofillWithResilience = async (client: xrpl.Client, tx: any): Promise<any> => {
-    const prepared = await client.autofill(tx);
-    if (prepared.LastLedgerSequence !== undefined) {
-      prepared.LastLedgerSequence += 100;
-    }
-    return prepared;
-  };
-
-  useEffect(() => {
-    const savedSeed = localStorage.getItem('xrpl_wallet_seed');
-    if (savedSeed) {
-      try {
-        const w = xrpl.Wallet.fromSeed(savedSeed);
-        setWallet(w);
-        checkPremiumStatus(w.address);
-        loadLastClaim(w.address);
-      } catch (err) {
-        console.error("Invalid saved seed inside LOVE Faucet", err);
-      }
-    }
-    fetchFeeWalletBalances();
+    const seed = localStorage.getItem('xrpl_wallet_seed');
+    if (!seed) return;
+    try {
+      const w = xrpl.Wallet.fromSeed(seed); setWallet(w);
+      const l = parseInt(localStorage.getItem(lsKey(w.address)) || ''); setLast(Number.isFinite(l) ? l : null);
+      try { setMe(JSON.parse(localStorage.getItem(meKey(w.address)) || '') || { count: 0, total: 0 }); } catch {}
+      if (CHAIN.isLuma) rToL(w.address).then(a => setShownAddr(a || w.address)).catch(() => setShownAddr(w.address)); else setShownAddr(w.address);
+    } catch {}
   }, []);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => { payoutAddress().then(a => { setPayout(a); if (CHAIN.isLuma && a) rToL(a).then(l => setPayoutShown(l || a)).catch(() => setPayoutShown(a)); else setPayoutShown(a); }); }, []);
 
-  // Set up second interval to update countdown
-  useEffect(() => {
+  const loadStats = useCallback(async () => { setLoadingStats(true); setStats(await fetchFaucetStats()); setLoadingStats(false); }, []);
+  useEffect(() => { loadStats(); const t = setInterval(loadStats, 45000); return () => clearInterval(t); }, [loadStats]);
+
+  // account: trustline, LOVE balance, premium NFT (XRPL)
+  const loadAccount = useCallback(async () => {
     if (!wallet) return;
-    const interval = setInterval(() => {
-      updateCountdown();
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [wallet, lastClaimTime]);
-
-  const loadLastClaim = (address: string) => {
-    const saved = localStorage.getItem(`love_faucet_last_claim_ts_${address}`);
-    if (saved) {
-      setLastClaimTime(parseInt(saved));
-    } else {
-      setLastClaimTime(null);
-      setCanClaim(true);
-    }
-  };
-
-  const updateCountdown = () => {
-    if (!lastClaimTime) {
-      setTimeLeft('');
-      setCanClaim(true);
-      return;
-    }
-
-    const now = Date.now();
-    const cooldownPeriod = 24 * 60 * 60 * 1000; // 24 hours
-    const nextClaim = lastClaimTime + cooldownPeriod;
-    const diff = nextClaim - now;
-
-    if (diff <= 0) {
-      setTimeLeft('');
-      setCanClaim(true);
-    } else {
-      setCanClaim(false);
-      const hours = Math.floor(diff / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-      const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-      setTimeLeft(`${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`);
-    }
-  };
-
-  const fetchFeeWalletBalances = async () => {
-    try {
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
-
-      // Fetch XRP Balance of Fee Wallet
+    for (const url of CHAIN.nodes) {
+      let c: Awaited<ReturnType<typeof openNode>> | null = null;
       try {
-        const response = await client.request({
-          command: 'account_info',
-          account: FEE_WALLET_ADDRESS,
-          ledger_index: 'validated'
-        });
-        const xrp = xrpl.dropsToXrp(response.result.account_data.Balance);
-        setFeeWalletXrpBalance(xrp);
-      } catch (e) {
-        console.error('Failed to load fee wallet XRP', e);
-      }
-
-      // Fetch LOVE Balance of Fee Wallet
-      try {
-        const linesResponse = await client.request({
-          command: 'account_lines',
-          account: FEE_WALLET_ADDRESS,
-          ledger_index: 'validated'
-        });
-        const match = linesResponse.result.lines.find(
-          (line) => line.account === LOVE_ISSUER && (line.currency === LOVE_NORMAL || line.currency === LOVE_HEX)
-        );
-        if (match) {
-          setFeeWalletLoveBalance(match.balance);
-        } else {
-          setFeeWalletLoveBalance('0');
-        }
-      } catch (e) {
-        console.error('Failed to load fee wallet LOVE balance', e);
-      }
-
-      await client.disconnect();
-    } catch (err) {
-      console.error(err);
+        c = await openNode(url, 5000);
+        let marker: any; let lines: any[] = [];
+        try { do { const r: any = await c.rpc('account_lines', { account: wallet.address, ledger_index: 'validated', limit: 400, ...(marker ? { marker } : {}) }); lines = lines.concat(r.lines || []); marker = r.marker; } while (marker && lines.length < 4000); setTrust(lines.some(l => l.account === CHAIN.loveIssuer && (l.currency === 'LOVE' || l.currency === LOVE_HEX))); const m = lines.find(l => l.account === CHAIN.loveIssuer && (l.currency === 'LOVE' || l.currency === LOVE_HEX)); setMyLove(m ? parseFloat(m.balance) : 0); if (m) saveBal(CHAIN.id, wallet.address, { native: 0, love: parseFloat(m.balance), loveTrust: true, tokens: { LOVE: parseFloat(m.balance) } } as any); } catch (e: any) { if (e?.code === 'actNotFound') { setTrust(false); setMyLove(0); } }
+        if (!CHAIN.isLuma) { try { const r: any = await c.rpc('account_nfts', { account: wallet.address }); setPremium((r.account_nfts || []).some((n: any) => Number(n.NFTokenTaxon) === 1111)); } catch {} }
+        c.close(); return;
+      } catch { try { c?.close(); } catch {} }
     }
-  };
+  }, [wallet]);
+  useEffect(() => { loadAccount(); const t = setInterval(loadAccount, 20000); return () => clearInterval(t); }, [loadAccount]);
 
-  // Perform a highly advanced on-chain scan of ledger to see if they possess the Premium NFT or paid 1 XRP
-  const checkPremiumStatus = async (userAddress: string) => {
+  // last claim also from chain feed
+  const chainLast = useMemo(() => { if (!wallet || !stats) return null; const mine = stats.claims.filter(c => c.to === wallet.address); return mine.length ? Math.max(...mine.map(c => c.ts)) : null; }, [wallet, stats]);
+  const lastClaim = Math.max(last || 0, chainLast || 0) || null;
+  const nextAt = lastClaim ? lastClaim + COOLDOWN_MS : 0;
+  const remain = Math.max(0, nextAt - now);
+  const ready = !lastClaim || remain === 0;
+  const hh = String(Math.floor(remain / 3.6e6)).padStart(2, '0'), mm = String(Math.floor((remain % 3.6e6) / 6e4)).padStart(2, '0'), ss = String(Math.floor((remain % 6e4) / 1e3)).padStart(2, '0');
+  const pct = lastClaim ? Math.min(1, (COOLDOWN_MS - remain) / COOLDOWN_MS) : 1;
+  const amount = premium ? PREMIUM_CLAIM : STANDARD_CLAIM;
+  const live = !!FAUCET_URL;
+
+  const addTrust = async () => {
+    if (!wallet) return; setTrustBusy(true); setMsg(null);
     try {
-      setCheckingPremium(true);
-      setError('');
-
-      // Check local cache first for dynamic reactivity
-      const cacheVal = localStorage.getItem(`love_faucet_premium_status_${userAddress}`);
-      const cacheNftId = localStorage.getItem(`love_faucet_premium_nft_id_${userAddress}`);
-      if (cacheVal === 'true') {
-        setIsPremium(true);
-        if (cacheNftId) {
-          setPremiumNftId(cacheNftId);
-        }
-        setCheckingPremium(false);
-        return;
-      }
-
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
-
-      // Check if they own any premium NFT (taxon 1111) representing their premium purchase
-      const nftQuery = await client.request({
-        command: 'account_nfts',
-        account: userAddress
+      await executeWithXrplFailover(async (client: any) => {
+        const tx: any = { TransactionType: 'TrustSet', Account: wallet.address, LimitAmount: { currency: LOVE_HEX, issuer: CHAIN.loveIssuer, value: '1000000000' } };
+        const p = await client.autofill(tx); const r: any = await client.submitAndWait(wallet.sign(p).tx_blob);
+        const code = r?.result?.meta?.TransactionResult; if (code !== 'tesSUCCESS') throw new Error(code || 'rejected');
       });
-      const nfts = nftQuery.result.account_nfts || [];
-      const matchedNft = nfts.find((n: any) => n.NFTokenTaxon === 1111 || n.NFTokenTaxon === '1111');
-
-      if (matchedNft) {
-        setIsPremium(true);
-        setPremiumNftId(matchedNft.NFTokenID);
-        localStorage.setItem(`love_faucet_premium_status_${userAddress}`, 'true');
-        localStorage.setItem(`love_faucet_premium_nft_id_${userAddress}`, matchedNft.NFTokenID);
-      } else {
-        // Fallback: check historic payment of 1 XRP to FEE_WALLET as high resilience fallback
-        const response = await client.request({
-          command: 'account_tx',
-          account: userAddress,
-          ledger_index_min: -1,
-          ledger_index_max: -1,
-          limit: 100
-        });
-
-        const transactions = response.result.transactions || [];
-        let foundPremium = false;
-
-        for (const item of transactions) {
-          const txObj = (item.tx as any) || (item as any).transaction;
-          if (txObj && txObj.TransactionType === 'Payment') {
-            const dest = txObj.Destination;
-            const isCorrectDest = dest === FEE_WALLET_ADDRESS;
-            const isOneXrp = txObj.Amount === '1000000' || txObj.Amount === 1000000;
-            
-            if (isCorrectDest && isOneXrp) {
-              foundPremium = true;
-              break;
-            }
-          }
-        }
-
-        if (foundPremium) {
-          setIsPremium(true);
-          localStorage.setItem(`love_faucet_premium_status_${userAddress}`, 'true');
-          // Mint them the NFT representing this payment so they don't have to scan history next time!
-          try {
-            const nftUriBase = `lovefaucet:premium&user=${userAddress}`;
-            const nftUriHex = Buffer.from(nftUriBase).toString('hex').toUpperCase();
-            const mintTx: xrpl.NFTokenMint = {
-              TransactionType: "NFTokenMint",
-              Account: userAddress,
-              NFTokenTaxon: 1111,
-              URI: nftUriHex,
-              Flags: 8
-            };
-            const prepared = await autofillWithResilience(client, mintTx);
-            const signed = wallet ? wallet.sign(prepared) : null;
-            if (signed) {
-              const res = await client.submitAndWait(signed.tx_blob);
-              if (res.result.meta && typeof res.result.meta !== 'string' && res.result.meta.TransactionResult === 'tesSUCCESS') {
-                const refreshedNfts = await client.request({
-                  command: 'account_nfts',
-                  account: userAddress
-                });
-                const refMatched = (refreshedNfts.result.account_nfts || []).find((n: any) => n.NFTokenTaxon === 1111);
-                if (refMatched) {
-                  setPremiumNftId(refMatched.NFTokenID);
-                  localStorage.setItem(`love_faucet_premium_nft_id_${userAddress}`, refMatched.NFTokenID);
-                }
-              }
-            }
-          } catch (e) {
-            console.warn("Resilient fallback NFT minting skipped:", e);
-          }
-        } else {
-          setIsPremium(false);
-          setPremiumNftId('');
-        }
-      }
-
-      await client.disconnect();
-    } catch (err: any) {
-      console.error("Failed to query on-chain premium verification", err);
-    } finally {
-      setCheckingPremium(false);
-    }
+      setMsg({ ok: true, t: 'LOVE trustline added. You can claim now.' }); loadAccount();
+    } catch (e: any) { setMsg({ ok: false, t: `Trustline failed: ${e?.message || e}` }); } finally { setTrustBusy(false); }
   };
 
-  // Buy Premium Service (Transfer 1 XRP, then MINT 1 Premium NFT automatically to verify forever!)
+  const claim = async () => {
+    if (!wallet || busy) return; setBusy(true); setMsg(null);
+    const r = await requestClaim(wallet.address, premium);
+    if (r.ok) {
+      const t = Date.now(); localStorage.setItem(lsKey(wallet.address), String(t)); setLast(t);
+      const m = { count: me.count + 1, total: me.total + (r.amount || amount) }; setMe(m); localStorage.setItem(meKey(wallet.address), JSON.stringify(m));
+      const gb = parseFloat(localStorage.getItem(CHAIN.balanceKey) || '0') || 0; onUpdateBalance(gb + (r.amount || amount));
+      setMsg({ ok: true, t: `${(r.amount || amount).toLocaleString()} $LOVE sent to your wallet.`, hash: r.hash }); loadAccount(); setTimeout(loadStats, 4000);
+    } else {
+      if (r.nextClaimAt) { localStorage.setItem(lsKey(wallet.address), String(r.nextClaimAt - COOLDOWN_MS)); setLast(r.nextClaimAt - COOLDOWN_MS); }
+      setMsg({ ok: false, t: r.error || 'Claim failed.' });
+    }
+    setBusy(false);
+  };
+
   const buyPremium = async () => {
-    if (!wallet) return;
+    if (!wallet || CHAIN.isLuma) return; setPremBusy(true); setMsg(null);
     try {
-      setBuyingPremium(true);
-      setError('');
-      setSuccess('');
-
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
-
-      // Check if they already possess the NFT on ledger
-      const nftQuery = await client.request({
-        command: 'account_nfts',
-        account: wallet.address
+      await executeWithXrplFailover(async (client: any) => {
+        const pay: any = { TransactionType: 'Payment', Account: wallet.address, Destination: XRPL_PAYOUT_WALLET, Amount: '1000000', Memos: [{ Memo: { MemoData: '5052454D49554D5F53455256494345', MemoType: '73657276696365', MemoFormat: '746578742F706C61696E' } }] };
+        const r1: any = await client.submitAndWait(wallet.sign(await client.autofill(pay)).tx_blob);
+        if (r1?.result?.meta?.TransactionResult !== 'tesSUCCESS') throw new Error(r1?.result?.meta?.TransactionResult || 'payment rejected');
+        const uri = Array.from(`lovefaucet:premium&user=${wallet.address}`).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
+        const mint: any = { TransactionType: 'NFTokenMint', Account: wallet.address, NFTokenTaxon: 1111, URI: uri, Flags: 8 };
+        await client.submitAndWait(wallet.sign(await client.autofill(mint)).tx_blob);
       });
-      const existingMatched = (nftQuery.result.account_nfts || []).find((n: any) => n.NFTokenTaxon === 1111);
-      if (existingMatched) {
-        setSuccess(`You already have Premium! NFTokenID: ${existingMatched.NFTokenID}`);
-        setIsPremium(true);
-        setPremiumNftId(existingMatched.NFTokenID);
-        localStorage.setItem(`love_faucet_premium_status_${wallet.address}`, 'true');
-        localStorage.setItem(`love_faucet_premium_nft_id_${wallet.address}`, existingMatched.NFTokenID);
-        await client.disconnect();
-        setBuyingPremium(false);
-        return;
-      }
-
-      const tx: xrpl.Payment = {
-        TransactionType: "Payment",
-        Account: wallet.address,
-        Destination: FEE_WALLET_ADDRESS,
-        Amount: "1000000", // Exactly 1 XRP (1,000,000 drops)
-        Memos: [
-          {
-            Memo: {
-              MemoData: "5052454D49554D5F53455256494345", // PREMIUM_SERVICE in hex
-              MemoType: "73657276696365",            // service in hex
-              MemoFormat: "746578742F706C61696E"       // text/plain in hex
-            }
-          }
-        ]
-      };
-
-      const prepared = await autofillWithResilience(client, tx);
-      const signed = wallet.sign(prepared);
-      const res = await client.submitAndWait(signed.tx_blob);
-
-      if (res.result.meta && typeof res.result.meta !== 'string' && res.result.meta.TransactionResult === 'tesSUCCESS') {
-        setSuccess("1 XRP Premium Payment Successful! Minting your exclusive Premium Access NFT...");
-        
-        // Wait 2s for ledger mapping
-        await new Promise(resolve => setTimeout(resolve, 2000));
-
-        // Let's mint the Premium NFT (NFTokenTaxon: 1111) so they never have to pay again
-        try {
-          const nftUriBase = `lovefaucet:premium&user=${wallet.address}`;
-          const nftUriHex = Buffer.from(nftUriBase).toString('hex').toUpperCase();
-          const mintTx: xrpl.NFTokenMint = {
-            TransactionType: "NFTokenMint",
-            Account: wallet.address,
-            NFTokenTaxon: 1111,
-            URI: nftUriHex,
-            Flags: 8 // User owns and can transfer/keep
-          };
-
-          const preparedMint = await autofillWithResilience(client, mintTx);
-          const signedMint = wallet.sign(preparedMint);
-          const resMint = await client.submitAndWait(signedMint.tx_blob);
-
-          if (resMint.result.meta && typeof resMint.result.meta !== 'string' && resMint.result.meta.TransactionResult === 'tesSUCCESS') {
-            const finalNftQuery = await client.request({
-              command: 'account_nfts',
-              account: wallet.address
-            });
-            const freshMatched = (finalNftQuery.result.account_nfts || []).find((n: any) => n.NFTokenTaxon === 1111);
-            const finalId = freshMatched ? freshMatched.NFTokenID : '';
-
-            setIsPremium(true);
-            setPremiumNftId(finalId);
-            localStorage.setItem(`love_faucet_premium_status_${wallet.address}`, 'true');
-            if (finalId) {
-              localStorage.setItem(`love_faucet_premium_nft_id_${wallet.address}`, finalId);
-            }
-            setSuccess(`Premium Activated Successfully! Your Premium Access NFT ID is: ${finalId || 'Acquired'}`);
-          } else {
-            setIsPremium(true);
-            localStorage.setItem(`love_faucet_premium_status_${wallet.address}`, 'true');
-            setSuccess("Premium Activated! (NFT minting queued/pending, you are authorized standard premium benefits!)");
-          }
-        } catch (mintErr: any) {
-          console.error("NFT Minting failed:", mintErr);
-          setIsPremium(true);
-          localStorage.setItem(`love_faucet_premium_status_${wallet.address}`, 'true');
-          setSuccess("Premium Activated! Enjoy offline-verified benefit status.");
-        }
-
-        await fetchFeeWalletBalances();
-      } else {
-        const failureCode = (res.result.meta as any)?.TransactionResult || 'Unknown Failure';
-        setError(`Failed to process payment. Ledger code: ${failureCode}`);
-      }
-
-      await client.disconnect();
-    } catch (err: any) {
-      setError(err.message || 'Error occurred while executing Premium purchase.');
-    } finally {
-      setBuyingPremium(false);
-    }
+      setPremium(true); setMsg({ ok: true, t: 'Premium unlocked. Your claims are now 1,000 $LOVE.' }); loadAccount();
+    } catch (e: any) { setMsg({ ok: false, t: `Premium purchase failed: ${e?.message || e}` }); } finally { setPremBusy(false); }
   };
 
-  // Fetch claim history by tracing the ledger
-  const fetchClaimHistory = async () => {
-    if (!wallet) return;
-    try {
-      setFetchingHistory(true);
-      setTxHistory([]);
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
-
-      const response = await client.request({
-        command: 'account_tx',
-        account: wallet.address,
-        ledger_index_min: -1,
-        ledger_index_max: -1,
-        limit: 50
-      });
-
-      const transactions = response.result.transactions || [];
-      const historyItems: any[] = [];
-
-      for (const item of transactions) {
-        const txObj = (item.tx as any) || (item as any).transaction;
-        if (
-          txObj &&
-          txObj.TransactionType === 'Payment' &&
-          txObj.Account === FEE_WALLET_ADDRESS &&
-          txObj.Destination === wallet.address
-        ) {
-          // Check if payload is LOVE token
-          const isLoveToken = 
-            typeof txObj.Amount === 'object' && 
-            txObj.Amount.issuer === LOVE_ISSUER && 
-            (txObj.Amount.currency === LOVE_NORMAL || txObj.Amount.currency === LOVE_HEX);
-          
-          if (isLoveToken) {
-            historyItems.push({
-              hash: txObj.hash || item.hash,
-              amount: txObj.Amount.value,
-              date: (txObj as any).date ? new Date(((txObj as any).date + 946684800) * 1000).toLocaleString() : 'Recent'
-            });
-          }
-        }
-      }
-
-      setTxHistory(historyItems);
-      await client.disconnect();
-    } catch (err) {
-      console.error("Failed to load claims history", err);
-    } finally {
-      setFetchingHistory(false);
-    }
-  };
-
-  // Claim Faucet Reward (XRP/LOVE Transaction signed by Fee Wallet key)
-  const claimFaucet = async () => {
-    if (!wallet) return;
-    try {
-      setLoading(true);
-      setError('');
-      setSuccess('');
-
-      const client = new xrpl.Client(XRPL_SERVER);
-      await client.connect();
-
-      // Double-check if destination has a Trustline for LOVE token
-      try {
-        const linesResponse = await client.request({
-          command: 'account_lines',
-          account: wallet.address,
-          ledger_index: 'validated'
-        });
-        const hasLoveTrustLine = linesResponse.result.lines.some(
-          (line) => line.account === LOVE_ISSUER && (line.currency === LOVE_NORMAL || line.currency === LOVE_HEX)
-        );
-
-        if (!hasLoveTrustLine) {
-          setError("Your active wallet is missing the $LOVE trustline. Please enable the trustline on your Wallet tab first.");
-          await client.disconnect();
-          setLoading(false);
-          return;
-        }
-      } catch (err) {
-        console.error("Failed to check user trustline, proceeding anyway", err);
-      }
-
-      // Configure sending amount
-      const claimAmount = isPremium ? "1000" : "5";
-
-      // Prepare Fee Wallet keys
-      const feeWalletKeyPair = xrpl.Wallet.fromSeed(FEE_WALLET_SEED);
-
-      const tx: xrpl.Payment = {
-        TransactionType: "Payment",
-        Account: FEE_WALLET_ADDRESS,
-        Destination: wallet.address,
-        Amount: {
-          currency: LOVE_HEX,
-          issuer: LOVE_ISSUER,
-          value: claimAmount
-        },
-        Memos: [
-          {
-            Memo: {
-              MemoData: "4641554345545F444953545249425554494F4E", // FAUCET_DISTRIBUTION in hex
-              MemoType: "666175636574",                          // faucet in hex
-              MemoFormat: "746578742F706C61696E"                  // text/plain in hex
-            }
-          }
-        ]
-      };
-
-      const prepared = await autofillWithResilience(client, tx);
-      const signed = feeWalletKeyPair.sign(prepared);
-      const res = await client.submitAndWait(signed.tx_blob);
-
-      if (res.result.meta && typeof res.result.meta !== 'string' && res.result.meta.TransactionResult === 'tesSUCCESS') {
-        const newClaimTs = Date.now();
-        localStorage.setItem(`love_faucet_last_claim_ts_${wallet.address}`, newClaimTs.toString());
-        setLastClaimTime(newClaimTs);
-        setCanClaim(false);
-        updateCountdown();
-
-        setSuccess(`Success! ${claimAmount} $LOVE coins successfully transferred to your wallet.`);
-        
-        // Sync the balance globally in React state
-        const savedGlobalBal = localStorage.getItem(CHAIN.balanceKey);
-        const parsedGlobal = savedGlobalBal ? parseFloat(savedGlobalBal) : 500;
-        onUpdateBalance(parsedGlobal + parseFloat(claimAmount));
-
-        // Refresh stats
-        await fetchFeeWalletBalances();
-        if (showHistory) {
-          await fetchClaimHistory();
-        }
-      } else {
-        const failureCode = (res.result.meta as any)?.TransactionResult || 'Unknown Failure';
-        setError(`Failed to claim from faucet. Ledger code: ${failureCode}`);
-      }
-
-      await client.disconnect();
-    } catch (err: any) {
-      setError(err.message || 'Error executing Faucet distribution transaction.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const reserve = stats?.love ?? null;
+  const claimsLeft = reserve != null ? Math.floor(reserve / STANDARD_CLAIM) : null;
+  const feed = useMemo(() => (stats?.claims || []).filter(c => tab === 'all' || (wallet && c.to === wallet.address)).slice(0, 14), [stats, tab, wallet]);
+  const maxH = Math.max(1, ...(stats?.hourly || [1]));
+  const R = 54, C = 2 * Math.PI * R;
+  const explorerTx = (h: string) => CHAIN.isLuma ? `${NETWORKS.LUMA.explorer}/tx/${h}` : `${NETWORKS.XRPL.explorer}/tx/${h}`;
+  const dash = <span className="text-zinc-600">{loadingStats ? '…' : '-'}</span>;
 
   return (
-    <div className="space-y-12 pb-20 selection:bg-red-500/30 w-full animate-in fade-in duration-500 max-w-5xl mx-auto px-4 mt-8">
-      {/* Header Info */}
-      <header className="flex flex-col md:flex-row items-center justify-between gap-6 pb-2 border-b border-zinc-900">
+    <div className="max-w-6xl mx-auto space-y-10 pb-24">
+      {/* HERO */}
+      <header className="rise flex flex-col md:flex-row md:items-end justify-between gap-5 pt-2 md:pt-6">
         <div>
-          <h2 className="text-5xl md:text-6xl font-black tracking-tighter uppercase mb-2">
-            LOVE <span className="red-gradient-text">FAUCET STATION</span>
-          </h2>
-          <p className="text-zinc-500 uppercase tracking-widest font-black text-[10px]">
-            Claim rewards, upgrade to premium benefits, & view real-time statistics
-          </p>
+          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[10px] font-extrabold uppercase tracking-[0.22em] text-primary" style={{ background: tint(0.1), border: `1px solid ${tint(0.28)}` }}><Droplets size={12} /> Faucet station · {cfg.short}</span>
+          <h1 className="text-4xl md:text-6xl font-black tracking-tight text-white mt-4 leading-[1.02]">LOVE <span className="red-gradient-text">Faucet</span></h1>
+          <p className="text-zinc-400 text-base md:text-lg font-light mt-3 max-w-2xl">Claim free LOVE every 24 hours, paid straight from the {CHAIN.isLuma ? 'LUMA genesis wallet' : 'rphat… faucet wallet'} to your connected wallet.</p>
         </div>
-        
-        <button 
-          onClick={fetchFeeWalletBalances}
-          className="px-4 py-2 bg-zinc-950 border border-white/5 rounded-2xl text-[10px] font-black uppercase text-zinc-400 hover:text-white transition-all hover:border-white/15 flex items-center gap-2"
-        >
-          <RefreshCw className="w-3.5 h-3.5" /> Refresh Faucet Stats
-        </button>
+        <button onClick={() => { loadStats(); loadAccount(); }} className="btn-ghost h-11 px-5 text-xs cursor-pointer self-start md:self-auto"><RefreshCw size={13} className={loadingStats ? 'animate-spin' : ''} /> Refresh</button>
       </header>
 
-      {/* Main Faucet Console Widget (Mini-App Corner Format Fit to Desktop & Mobile Scale) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        
-        {/* Gadget / Mini app view (Left Side or Center Grid) */}
-        <div className="lg:col-span-5 flex flex-col gap-6">
-          <div className="glass-panel rounded-[2.5rem] bg-gradient-to-b from-[#150a0a] to-[#050202] border-primary/20 shadow-2xl relative overflow-hidden p-8 flex flex-col border">
-            {/* Glowing neon background elements */}
-            <div className="absolute top-0 right-0 w-32 h-32 bg-primary/20 blur-[50px] rounded-full pointer-events-none"></div>
-            <div className="absolute bottom-0 left-0 w-32 h-32 bg-red-800/10 blur-[60px] rounded-full pointer-events-none"></div>
-
-            <div className="flex items-center justify-between border-b border-white/5 pb-4 mb-6">
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-primary"></span>
-                </span>
-                <span className="text-[10px] font-black tracking-widest text-zinc-400 uppercase">FAUCET MODULE v2.4</span>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                {checkingPremium ? (
-                  <span className="flex items-center gap-1.5 text-[8.5px] font-bold uppercase text-zinc-550">
-                    <RefreshCw size={10} className="animate-spin" /> SCANNING
-                  </span>
-                ) : isPremium ? (
-                  <span className="bg-amber-500/15 border border-amber-500/20 text-amber-500 px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest flex items-center gap-1">
-                    <Award size={11} className="drop-shadow-[0_0_4px_#f59e0b]" /> LFTM PREMIUM
-                  </span>
-                ) : (
-                  <span className="bg-zinc-900 border border-white/5 text-zinc-500 px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest">
-                    STANDARD FREE
-                  </span>
-                )}
+      {/* CLAIM MODULE */}
+      <section className="grid lg:grid-cols-[1.35fr_1fr] gap-6 rise rise-1">
+        <div className="surface hairline p-7 md:p-9 relative overflow-hidden">
+          <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full blur-[90px] opacity-30" style={{ background: 'var(--primary-gradient)' }} />
+          <div className="relative flex flex-col sm:flex-row items-center gap-8">
+            <div className="relative shrink-0">
+              <svg viewBox="0 0 140 140" className="w-44 h-44 -rotate-90">
+                <circle cx="70" cy="70" r={R} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="9" />
+                <circle cx="70" cy="70" r={R} fill="none" stroke="url(#fg)" strokeWidth="9" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} />
+                <defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="rgb(var(--primary-rgb))" /><stop offset="1" stopColor="#ff9a3c" /></linearGradient></defs>
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                {ready ? <><Droplets className="text-primary mb-1" size={26} /><div className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-emerald-400">Ready</div></> : <><div className="text-2xl font-black text-white num">{hh}:{mm}:{ss}</div><div className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-zinc-500 mt-1">Next claim</div></>}
               </div>
             </div>
-
-            {/* Faucet Claim Section */}
-            {!wallet ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center space-y-4">
-                <ShieldAlert size={36} className="text-zinc-650" />
-                <h4 className="text-sm font-black text-zinc-400 uppercase">Wallet Connection Required</h4>
-                <p className="text-[10px] text-zinc-600 uppercase max-w-[240px] leading-relaxed">
-                  Please setup or import your secret seed in our <span className="text-primary font-bold">Wallet Module</span> before you can claim free ecosystem LOVE coins.
-                </p>
+            <div className="flex-1 w-full text-center sm:text-left space-y-4">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-zinc-500">{premium ? 'Premium claim' : 'Standard claim'}</div>
+                <div className="text-5xl md:text-6xl font-black text-white num tracking-tight">{amount.toLocaleString()} <span className="text-2xl red-gradient-text">$LOVE</span></div>
               </div>
-            ) : (
-              <div className="flex flex-col items-center text-center space-y-6">
-                
-                {/* Visual state representation */}
-                <div className="relative group">
-                  <div className={`absolute -inset-4 rounded-full bg-primary/20 blur-xl group-hover:bg-primary/30 transition-all ${canClaim ? 'animate-pulse' : ''}`}></div>
-                  <div className="relative w-24 h-24 bg-black rounded-full border border-white/10 flex items-center justify-center shadow-2xl themed-border-soft">
-                    <Droplet size={48} className={`themed-text ${canClaim ? 'animate-bounce' : 'opacity-40'}`} style={{ filter: canClaim ? 'drop-shadow(0 0 10px var(--primary-color))' : 'none' }} />
-                  </div>
+              {!wallet ? (
+                <div className="text-sm text-zinc-400 font-semibold">Connect a wallet in the Wallet tab to claim.</div>
+              ) : trust === false ? (
+                <button onClick={addTrust} disabled={trustBusy} className="btn-primary h-12 px-7 text-sm cursor-pointer disabled:opacity-60 w-full sm:w-auto">{trustBusy ? 'Adding trustline…' : 'Add LOVE trustline to claim'}</button>
+              ) : (
+                <button onClick={claim} disabled={!ready || busy || !live} className="btn-primary h-12 px-7 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto">{busy ? 'Sending…' : !live ? 'Payouts not connected' : ready ? `Claim ${amount.toLocaleString()} LOVE` : `Come back in ${hh}:${mm}:${ss}`}</button>
+              )}
+              {!live && <div className="text-[11px] text-amber-400/90 font-semibold leading-snug">The payout service is not deployed for this site yet, so claims are paused. Stats below are live from the chain.</div>}
+              {msg && (
+                <div className={`flex items-start gap-2 text-xs font-bold rounded-xl px-3.5 py-2.5 ${msg.ok ? 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/25' : 'text-red-300 bg-red-500/10 border border-red-500/25'}`}>
+                  {msg.ok ? <CheckCircle2 size={14} className="mt-0.5 shrink-0" /> : <AlertCircle size={14} className="mt-0.5 shrink-0" />}
+                  <span className="min-w-0 break-words">{msg.t} {msg.hash && <a className="underline" href={explorerTx(msg.hash)} target="_blank" rel="noreferrer">View tx</a>}</span>
                 </div>
-
-                <div className="space-y-1">
-                  <h3 className="text-3xl font-black uppercase tracking-tight text-white">
-                    {isPremium ? '1,000 $LOVE' : '5 $LOVE'}
-                  </h3>
-                  <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-[0.2em]">
-                    Distributed On-Chain Daily
-                  </p>
-                </div>
-
-                {/* Countdown and state handler */}
-                <div className="w-full bg-black/60 border border-white/5 rounded-2xl p-4 flex flex-col items-center justify-center space-y-1.5 shrink-0">
-                  {canClaim ? (
-                    <>
-                      <span className="text-green-455 text-[10px] font-black uppercase tracking-widest flex items-center gap-1">
-                        <CheckCircle2 size={12} /> Claim Unlocked
-                      </span>
-                      <p className="text-[9px] text-zinc-450 uppercase font-black">Ready to claim from the liquidity pool!</p>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-red-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-1">
-                        <Clock size={12} className="animate-pulse" /> Claims Locked
-                      </span>
-                      <div className="text-2xl font-black tracking-widest text-white font-mono">{timeLeft}</div>
-                      <p className="text-[8.5px] text-zinc-550 uppercase font-bold tracking-wider">UNTIL NEXT FAUCET DISPENSE</p>
-                    </>
-                  )}
-                </div>
-
-                {/* AUTO COLLECT TOGGLE CONTROL PANEL */}
-                <div className="w-full p-4 bg-zinc-950 border border-red-500/10 rounded-2xl flex items-center justify-between gap-4">
-                  <div className="text-left space-y-0.5">
-                    <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400 flex items-center gap-1.5">
-                      <Zap size={11} className={`${isAutoCollect ? 'text-primary animate-pulse' : 'text-zinc-650'}`} /> Auto Faucet Harvester
-                    </span>
-                    <p className="text-[7.5px] text-zinc-550 font-bold uppercase leading-tight">
-                      Background worker claims automatically when timers lapse. 15s heartbeats.
-                    </p>
-                  </div>
-                  
-                  <button
-                    onClick={() => setIsAutoCollect(!isAutoCollect)}
-                    className={`px-3 py-1.5 rounded-xl text-[9px] font-mono font-black border transition-all cursor-pointer select-none ${
-                      isAutoCollect 
-                        ? 'bg-primary border-primary text-white shadow-md shadow-primary/20' 
-                        : 'bg-black border-white/5 text-zinc-500 hover:text-white'
-                    }`}
-                  >
-                    {isAutoCollect ? 'ACTIVE' : 'OFF'}
-                  </button>
-                </div>
-
-                {/* Confirm details for claim */}
-                <div className="w-full space-y-4 pt-2">
-                  <button
-                    onClick={claimFaucet}
-                    disabled={loading || !canClaim}
-                    className="w-full py-4 bg-primary text-white text-[11px] font-black uppercase tracking-[0.25em] rounded-2xl hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 themed-shadow transition-all group active:scale-95"
-                  >
-                    {loading ? (
-                      <RefreshCw className="animate-spin w-4 h-4" />
-                    ) : (
-                      <Sparkles size={15} className="group-hover:scale-110 transition-transform" />
-                    )} 
-                    {loading ? "TRANSMITTING TO LEDGER..." : isPremium ? "COLLECT ROYALTY (CLAIM 1,000 $LOVE) ★ PREMIUM" : "COLLECT ROYALTY (CLAIM 5 $LOVE)"}
-                  </button>
-
-                  <div className="text-left text-[9px] text-zinc-500 uppercase leading-normal font-medium bg-black/30 p-3 rounded-xl border border-white/5 space-y-1">
-                    <div className="flex justify-between border-b border-white/5 pb-1">
-                      <span>CONNECTED WALLET:</span>
-                      <span className="font-mono text-zinc-300">{wallet.address.substring(0, 8)}...{wallet.address.substring(wallet.address.length - 8)}</span>
-                    </div>
-                    <div className="flex justify-between pt-1">
-                      <span>NEXT COOLDOWN RATE:</span>
-                      <span className="text-primary font-bold">24 HOURS</span>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-            )}
-
-            {/* Alerts & Errors */}
-            {error && (
-              <div className="bg-red-500/10 border border-red-500/20 px-4 py-3 rounded-xl text-red-400 text-[10px] font-bold uppercase text-center mt-4 flex items-center gap-2 justify-center">
-                <AlertCircle size={14} className="shrink-0" /> {error}
-              </div>
-            )}
-
-            {success && (
-              <div className="bg-green-500/10 border border-green-500/20 px-4 py-3 rounded-xl text-green-450 text-[10px] font-bold uppercase text-center mt-4 flex items-center gap-2 justify-center">
-                <CheckCircle2 size={14} className="shrink-0" /> {success}
-              </div>
-            )}
-            
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Faucet Description, Premium upgrade, stats panel */}
-        <div className="lg:col-span-7 flex flex-col gap-6">
-          
-          {/* Stats Info Container with Toggle (Dropdown Stats Options) */}
-          <div className="glass-panel rounded-[2rem] bg-black/40 border-white/5 overflow-hidden shadow-xl">
-            <header 
-              className="px-6 py-4 border-b border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.01] transition-all"
-              onClick={() => setShowStats(!showStats)}
-            >
-              <div className="flex items-center gap-2">
-                <TrendingUp size={16} className="text-primary" />
-                <h3 className="text-xs font-black uppercase tracking-wider text-white">Faucet Statistics & Liquidity</h3>
-              </div>
-              <ChevronDown size={16} className={`text-zinc-500 transition-transform duration-300 ${showStats ? 'rotate-180' : ''}`} />
-            </header>
-
-            {showStats && (
-              <div className="p-6 grid grid-cols-2 gap-4 animate-in fade-in duration-300">
-                <div className="bg-zinc-950 p-4 rounded-xl border border-white/5">
-                  <span className="text-[8px] text-zinc-500 font-black uppercase tracking-wider block mb-1">Fee Wallet Balance</span>
-                  <p className="text-lg font-bold text-white tracking-tight">
-                    {parseFloat(feeWalletLoveBalance).toLocaleString('en-US', { maximumFractionDigits: 2 })} <span className="text-[10px] text-zinc-650 font-black">$LOVE</span>
-                  </p>
-                </div>
-                <div className="bg-zinc-950 p-4 rounded-xl border border-white/5">
-                  <span className="text-[8px] text-zinc-500 font-black uppercase tracking-wider block mb-1">Reserve Backing</span>
-                  <p className="text-lg font-bold text-white tracking-tight">
-                    {parseFloat(feeWalletXrpBalance).toLocaleString('en-US', { maximumFractionDigits: 2 })} <span className="text-[10px] text-zinc-650 font-black">XRP</span>
-                  </p>
-                </div>
-                <div className="col-span-2 text-[9px] text-zinc-500 font-bold uppercase tracking-wider text-center pt-2 border-t border-white/5">
-                  Fee Wallet Address: <span className="font-mono text-zinc-350 select-all">{FEE_WALLET_ADDRESS}</span>
-                </div>
-              </div>
-            )}
+        <div className="surface p-7 space-y-5">
+          <div className="flex items-center justify-between"><h3 className="text-lg font-black text-white tracking-tight">Your faucet</h3><span className="text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full" style={{ background: tint(0.12), color: 'rgb(var(--primary-rgb))' }}>{premium ? 'Premium' : 'Standard'}</span></div>
+          <div className="rounded-2xl bg-black/30 border border-white/5 px-4 py-3">
+            <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">{CHAIN.isLuma ? 'LUMA' : 'XRPL'} wallet</div>
+            <div className="text-sm font-mono font-bold text-zinc-200 truncate mt-0.5">{wallet ? short(shownAddr || wallet.address) : 'Not connected'}</div>
           </div>
-
-          {/* Premium Subscription Module */}
-          <div className="glass-panel rounded-[2.5rem] bg-zinc-950/60 border-primary/10 relative overflow-hidden shadow-xl">
-            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-amber-500 to-yellow-500"></div>
-
-            <header 
-              className="px-6 py-5 border-b border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.01] transition-all"
-              onClick={() => setShowPremiumInfo(!showPremiumInfo)}
-            >
-              <div className="flex items-center gap-2">
-                <Award size={18} className="text-amber-500 drop-shadow-[0_0_5px_rgba(245,158,11,0.5)]" />
-                <h3 className="text-sm font-black uppercase tracking-wider text-white">Faucet Premium Service Activation</h3>
-              </div>
-              <ChevronDown size={16} className={`text-zinc-500 transition-transform duration-300 ${showPremiumInfo ? 'rotate-180' : ''}`} />
-            </header>
-
-            {showPremiumInfo && (
-              <div className="p-8 space-y-6 animate-in fade-in duration-300">
-                <p className="text-xs text-zinc-400 leading-relaxed font-bold uppercase tracking-wide">
-                  Upgrade your daily claim capacity from just <span className="text-zinc-50 font-black">5 $LOVE</span> to an insane, high-volume payout of <span className="text-amber-500 font-black">1,000 $LOVE coins</span> every single day!
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="bg-zinc-900/60 p-4 rounded-2xl border border-white/5 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-[10px] text-zinc-500 font-black uppercase tracking-wider mb-2">Standard Royalty</h4>
-                      <p className="text-2xl font-black text-white">$5 LOVE</p>
-                      <p className="text-[8.5px] text-zinc-650 uppercase tracking-widest mt-1">Free Tier claims daily</p>
-                    </div>
-                  </div>
-
-                  <div className="bg-amber-500/5 p-4 rounded-2xl border border-amber-500/20 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-[10px] text-amber-500 font-black uppercase tracking-wider mb-2">Premium Multiplier</h4>
-                      <p className="text-2xl font-black text-amber-500 flex items-center gap-1">
-                        $1,000 LOVE <span className="text-[10px] uppercase font-bold text-zinc-500">A DAY</span>
-                      </p>
-                      <p className="text-[8.5px] text-amber-500/80 uppercase tracking-widest mt-1">LIFETIME SERVICE UPGRADE</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Benefits lists */}
-                <ul className="space-y-2 border-t border-b border-white/5 py-4 text-[10px] text-zinc-400 font-black uppercase tracking-wide">
-                  <li className="flex items-center gap-2 text-zinc-300">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Pay only once - fully active for life per wallet address!
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-300">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Automated memo transaction scan guarantees ledger-level approval.
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-300">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Fee coins are deposited back into the network liquidity pool.
-                  </li>
-                </ul>
-
-                {/* Connect / Trigger Payments */}
-                {!wallet ? (
-                  <div className="text-center p-3 bg-zinc-900 rounded-xl text-zinc-500 text-[9px] font-black uppercase">
-                    🔒 Please connect static credentials on your Wallet page to acquire premium benefits.
-                  </div>
-                ) : isPremium ? (
-                  <div className="bg-green-500/10 border border-green-500/20 text-green-400 px-6 py-4 flex items-center gap-3 rounded-2xl text-[10px] font-black uppercase tracking-widest justify-center">
-                    <CheckCircle2 size={16} /> YOU ARE LIFETIME PREMIUM FOR WALLET Address
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <button 
-                      onClick={buyPremium}
-                      disabled={buyingPremium}
-                      className="w-full py-4 bg-gradient-to-r from-amber-500 to-yellow-500 text-black text-[11px] font-black uppercase tracking-[0.25em] rounded-2xl hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-amber-500/10 transition-all active:scale-95"
-                    >
-                      {buyingPremium ? (
-                        <RefreshCw className="animate-spin w-4 h-4" />
-                      ) : (
-                        <Unlock size={14} />
-                      )}
-                      {buyingPremium ? "APPROVING PREMIUM..." : "UPGRADE FOR 1 XRP (LIFETIME)"}
-                    </button>
-                    
-                    <p className="text-[8px] text-zinc-650 uppercase font-bold text-center leading-relaxed">
-                      * On-Chain transaction sends exactly 1 XRP to the distribution fee wallet. Verified instantly.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
+          <div className="grid grid-cols-2 gap-3">
+            {[['LOVE balance', myLove != null ? compact(myLove) : '-'], ['Trustline', trust == null ? '-' : trust ? 'Active' : 'Missing'], ['Your claims', String(me.count)], ['Claimed total', compact(me.total)]].map(([k, v]) => (
+              <div key={k} className="rounded-2xl bg-black/30 border border-white/5 px-4 py-3"><div className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-zinc-500">{k}</div><div className="text-lg font-black text-white num mt-0.5">{v}</div></div>
+            ))}
           </div>
-
-          {/* Connected History trace logs */}
-          <div className="glass-panel rounded-[2rem] bg-black/40 border-white/5 overflow-hidden shadow-xl">
-            <header 
-              className="px-6 py-4 border-b border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.01] transition-all"
-              onClick={() => {
-                const nextState = !showHistory;
-                setShowHistory(nextState);
-                if (nextState) {
-                  fetchClaimHistory();
-                }
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <History size={16} className="text-primary" />
-                <h3 className="text-xs font-black uppercase tracking-wider text-white">Interactive Claims Log Tracker</h3>
-              </div>
-              <ChevronDown size={16} className={`text-zinc-500 transition-transform duration-300 ${showHistory ? 'rotate-180' : ''}`} />
-            </header>
-
-            {showHistory && (
-              <div className="p-6 space-y-4 animate-in fade-in duration-300">
-                {!wallet ? (
-                  <p className="text-zinc-650 text-[10px] uppercase tracking-widest text-center font-bold">No connected key to pull history logs.</p>
-                ) : fetchingHistory ? (
-                  <div className="flex justify-center items-center py-6 gap-2 text-zinc-400 text-[10px] uppercase font-black">
-                     <RefreshCw className="animate-spin w-4 h-4" /> TRACING CLOUD TRANSACTION CHAIN...
-                  </div>
-                ) : txHistory.length === 0 ? (
-                  <p className="text-zinc-650 text-[10px] uppercase tracking-widest text-center font-bold">No claims detected on the active ledger address yet.</p>
-                ) : (
-                  <div className="space-y-2 max-h-[180px] overflow-y-auto custom-scrollbar">
-                    {txHistory.map((item, idx) => (
-                      <div key={idx} className="bg-zinc-950 p-3 rounded-xl border border-white/5 flex items-center justify-between text-[9px] font-black uppercase tracking-wider relative overflow-hidden">
-                        <div className="flex items-center gap-2.5">
-                          <Droplet size={11} className="text-primary" />
-                          <div>
-                            <span className="text-white block font-black">Daily Reward</span>
-                            <span className="text-zinc-600 font-bold block">{item.date}</span>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-green-400 block font-black">+{parseFloat(item.amount).toLocaleString()} $LOVE</span>
-                          <a 
-                            href={`https://livenet.xrpl.org/transactions/${item.hash}`} 
-                            target="_blank" 
-                            className="text-[8px] text-zinc-650 hover:text-white flex items-center gap-1 justify-end font-medium lowercase"
-                          >
-                             trace tx <ExternalLink size={8} />
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
+          <div className="text-[11px] text-zinc-500 leading-relaxed">One claim per wallet every 24 hours. The cooldown is enforced by the payout service, so switching browsers will not reset it.</div>
         </div>
+      </section>
 
-      </div>
+      {/* STATS */}
+      <section className="space-y-5 rise rise-2">
+        <div className="flex items-end justify-between"><div><div className="text-[10px] font-extrabold uppercase tracking-[0.24em] text-zinc-500">Faucet statistics</div><h2 className="text-2xl md:text-3xl font-black text-white tracking-tight mt-1">Live from the ledger</h2></div>{stats?.sampled && <span className="text-[11px] text-zinc-500 font-semibold">Based on the latest 600 payouts</span>}</div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <Tile icon={Coins} label="Reserve · LOVE" value={reserve != null ? compact(reserve) : dash} hint={claimsLeft != null ? `≈ ${claimsLeft.toLocaleString()} standard claims left` : undefined} />
+          <Tile icon={Zap} label={`Reserve · ${CHAIN.native}`} value={stats?.native != null ? compact(stats.native) : dash} hint="Pays network fees" />
+          <Tile icon={Flame} label="Total paid out" value={stats?.ok ? compact(stats.total) : dash} hint="LOVE in sampled payouts" />
+          <Tile icon={Users} label="Unique wallets" value={stats?.ok ? stats.recipients.toLocaleString() : dash} hint={stats?.ok ? `${stats.count.toLocaleString()} payouts` : undefined} />
+          <Tile icon={Activity} label="Claims · 24h" value={stats?.ok ? stats.last24hCount.toLocaleString() : dash} hint={stats?.ok ? `${compact(stats.last24hVolume)} LOVE` : undefined} />
+          <Tile icon={Gauge} label="Average claim" value={stats?.ok ? compact(stats.avg) : dash} hint="LOVE per payout" />
+          <Tile icon={Crown} label="Premium claims" value={stats?.ok ? stats.premiumCount.toLocaleString() : dash} hint={`${PREMIUM_CLAIM.toLocaleString()} LOVE tier`} />
+          <Tile icon={Sparkles} label="Largest payout" value={stats?.ok ? compact(stats.largest) : dash} hint="LOVE" />
+        </div>
+        <div className="grid lg:grid-cols-[1.5fr_1fr] gap-5">
+          <div className="surface p-6">
+            <div className="flex items-center justify-between mb-5"><h3 className="text-base font-black text-white">Claims per hour · last 24h</h3><span className="text-[11px] text-zinc-500 font-bold num">peak {maxH}</span></div>
+            <div className="flex items-end gap-1 h-32">
+              {(stats?.hourly || Array(24).fill(0)).map((v, i) => (
+                <div key={i} className="flex-1 rounded-t-md min-h-[3px]" title={`${23 - i}h ago: ${v}`} style={{ height: `${Math.max(3, (v / maxH) * 100)}%`, background: v ? 'var(--primary-gradient)' : 'rgba(255,255,255,0.06)' }} />
+              ))}
+            </div>
+            <div className="flex justify-between text-[10px] font-extrabold uppercase tracking-widest text-zinc-600 mt-2"><span>24h ago</span><span>now</span></div>
+          </div>
+          <div className="surface p-6 space-y-4">
+            <h3 className="text-base font-black text-white">Payout wallet</h3>
+            <CopyField label={CHAIN.isLuma ? 'LUMA genesis wallet' : 'Faucet wallet (rphat…)'} value={payoutShown || '…'} />
+            <div className="flex items-center justify-between text-sm"><span className="text-zinc-400 font-bold">Payout service</span><span className={`font-black ${live ? 'text-emerald-400' : 'text-amber-400'}`}>{live ? 'Online' : 'Not deployed'}</span></div>
+            <div className="flex items-center justify-between text-sm"><span className="text-zinc-400 font-bold">Network</span><span className="font-black text-white">{cfg.name}</span></div>
+            {payout && <a href={`${CHAIN.isLuma ? NETWORKS.LUMA.explorer + '/account/' : NETWORKS.XRPL.explorer + '/account/'}${payout}`} target="_blank" rel="noreferrer" className="btn-ghost h-10 px-4 text-xs w-full justify-center">View on {cfg.explorerLabel} <ExternalLink size={12} /></a>}
+          </div>
+        </div>
+      </section>
+
+      {/* PREMIUM (XRPL) */}
+      {!CHAIN.isLuma && (
+        <section className="surface hairline p-7 md:p-9 relative overflow-hidden rise rise-3">
+          <Crown className="absolute -right-4 -bottom-4 text-primary opacity-[0.07]" size={170} />
+          <div className="relative grid md:grid-cols-[1.3fr_1fr] gap-8 items-center">
+            <div className="space-y-3">
+              <div className="inline-flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.22em] text-primary"><Crown size={13} /> Premium access</div>
+              <h3 className="text-2xl md:text-3xl font-black text-white tracking-tight">200x bigger claims for a one-time 1 XRP</h3>
+              <p className="text-sm text-zinc-400 leading-relaxed">Pay 1 XRP once and a Premium Access NFT is minted to your wallet. From then on every daily claim is {PREMIUM_CLAIM.toLocaleString()} LOVE instead of {STANDARD_CLAIM}. Holding the NFT is what unlocks it, so it follows the wallet.</p>
+            </div>
+            <div className="space-y-3">
+              {premium ? <div className="rounded-2xl p-5 text-center bg-emerald-500/10 border border-emerald-500/25"><ShieldCheck className="mx-auto text-emerald-400 mb-2" /><div className="font-black text-emerald-300">Premium active</div></div>
+                : <button onClick={buyPremium} disabled={!wallet || premBusy} className="btn-primary h-12 px-7 text-sm w-full cursor-pointer disabled:opacity-50">{premBusy ? 'Processing…' : 'Unlock Premium · 1 XRP'}</button>}
+              <div className="grid grid-cols-2 gap-3 text-center">
+                <div className="rounded-xl bg-black/30 border border-white/5 py-3"><div className="text-xl font-black text-white">{STANDARD_CLAIM}</div><div className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-500">Standard</div></div>
+                <div className="rounded-xl py-3" style={{ background: tint(0.1), border: `1px solid ${tint(0.3)}` }}><div className="text-xl font-black text-white">{PREMIUM_CLAIM.toLocaleString()}</div><div className="text-[10px] font-extrabold uppercase tracking-widest text-primary">Premium</div></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* FEED */}
+      <section className="surface overflow-hidden rise rise-3">
+        <div className="px-6 py-4 border-b border-white/5 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-white font-black"><History size={16} className="text-primary" /> Recent payouts</div>
+          <div className="flex gap-1 p-1 rounded-full bg-black/40 border border-white/5">
+            {(['all', 'mine'] as const).map(t => <button key={t} onClick={() => setTab(t)} className={`px-4 py-1.5 rounded-full text-[11px] font-extrabold uppercase tracking-widest cursor-pointer ${tab === t ? 'text-white' : 'text-zinc-500'}`} style={tab === t ? { background: 'var(--primary-gradient)' } : undefined}>{t === 'all' ? 'Everyone' : 'Mine'}</button>)}
+          </div>
+        </div>
+        {feed.length === 0 ? <div className="px-6 py-10 text-center text-sm text-zinc-500 font-semibold">{loadingStats ? 'Loading payouts…' : tab === 'mine' ? 'No payouts to your wallet found yet.' : 'No payouts found.'}</div>
+          : feed.map(c => (
+            <a key={c.hash} href={explorerTx(c.hash)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-4 px-6 py-3.5 border-b border-white/5 last:border-0 hover:bg-white/[0.025] transition-colors">
+              <div className="flex items-center gap-3 min-w-0"><div className="w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0" style={{ background: tint(0.12) }}>{c.amount >= PREMIUM_CLAIM ? <Crown size={15} /> : <Droplets size={15} />}</div><div className="min-w-0"><div className="text-sm font-mono font-bold text-zinc-200 truncate">{short(c.to)}</div><div className="text-[11px] text-zinc-500 font-semibold">{ago(c.ts)}</div></div></div>
+              <div className="text-right shrink-0"><div className="text-sm font-black text-white num">+{c.amount.toLocaleString()} LOVE</div><div className="text-[10px] text-zinc-600 font-bold uppercase tracking-widest">View tx</div></div>
+            </a>
+          ))}
+      </section>
+
+      {/* HOW + FAQ */}
+      <section className="grid md:grid-cols-2 gap-6 rise rise-4">
+        <div className="surface p-7">
+          <h3 className="text-lg font-black text-white mb-5 flex items-center gap-2"><WalletIcon size={16} className="text-primary" /> How it works</h3>
+          <ol className="space-y-4">
+            {[['Connect a wallet', 'Use the Wallet tab. One wallet works on XRPL and LUMA.'], ['Add the LOVE trustline', 'The faucet detects it and adds it for you in one click.'], ['Claim once a day', `You receive ${STANDARD_CLAIM} LOVE, or ${PREMIUM_CLAIM.toLocaleString()} with Premium on XRPL.`], ['Paid on-chain', `The ${CHAIN.isLuma ? 'LUMA genesis wallet' : 'rphat… wallet'} sends the payment and you get a transaction link.`]].map(([t, d], i) => (
+              <li key={t} className="flex gap-4"><span className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-black text-white shrink-0" style={{ background: 'var(--primary-gradient)' }}>{i + 1}</span><div><div className="font-extrabold text-white">{t}</div><div className="text-sm text-zinc-400">{d}</div></div></li>
+            ))}
+          </ol>
+        </div>
+        <div className="surface p-7">
+          <h3 className="text-lg font-black text-white mb-5 flex items-center gap-2"><HelpCircle size={16} className="text-primary" /> Good to know</h3>
+          <div className="space-y-4 text-sm text-zinc-400 leading-relaxed">
+            <p><b className="text-zinc-200">Why can I not claim?</b> You need the LOVE trustline, an activated account and a finished 24 hour cooldown.</p>
+            <p><b className="text-zinc-200">Is it safe?</b> Your key never leaves your device. The faucet only sends LOVE to your address and never asks you to sign anything to claim.</p>
+            <p><b className="text-zinc-200">Reserve running low?</b> The reserve gauge above shows what is left. Claims pause automatically if it runs out.</p>
+            <p><b className="text-zinc-200">LUMA vs XRPL.</b> Switch the network in the top bar. Each network pays from its own wallet and has its own cooldown.</p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };
