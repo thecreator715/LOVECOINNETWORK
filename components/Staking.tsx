@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as xrpl from 'xrpl';
-import { Coins, Gift, Clock, ShieldCheck, RefreshCw, Zap, TrendingUp, Layers, Calculator, History, CheckCircle2, AlertCircle, ExternalLink, Percent, HelpCircle, Sparkles, Wallet as WalletIcon } from 'lucide-react';
+import { Coins, Gift, Clock, ShieldCheck, RefreshCw, Zap, TrendingUp, Layers, Calculator, History, CheckCircle2, AlertCircle, ExternalLink, Percent, HelpCircle, Sparkles, Wallet as WalletIcon, Repeat, Activity as ActIcon, Landmark } from 'lucide-react';
 import { CHAIN } from '../services/chain';
 import { useNetwork, NETWORKS } from '../services/network';
 import { executeWithXrplFailover } from '../services/xrplClient';
 import { FAUCET_URL } from '../services/faucet';
-import { VAULTS, Vault, VaultState, readVaults, claimReward, startVault, hexName } from '../services/rewards';
+import { VAULTS, Vault, VaultState, readVaults, claimReward, startVault, hexName, fetchMe, fetchActivity, fetchPayStats, saveAuto, MeInfo, Activity, PayStats } from '../services/rewards';
+import { payoutAddress } from '../services/faucet';
 
 const tint = (a: number) => `rgb(var(--primary-rgb) / ${a})`;
 const DAY = 86400000;
@@ -38,6 +39,36 @@ const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
   const [calcAmt, setCalcAmt] = useState('10000');
   const [compound, setCompound] = useState(false);
   const live = !!FAUCET_URL;
+  const [me, setMe] = useState<MeInfo | null>(null);
+  const [act, setAct] = useState<Activity[]>([]);
+  const [pst, setPst] = useState<PayStats | null>(null);
+  const [payAddr, setPayAddr] = useState('');
+  const [autoBusy, setAutoBusy] = useState(false);
+  useEffect(() => { payoutAddress().then(setPayAddr); }, []);
+  const loadExtra = useCallback(async () => {
+    const [m, a, st] = await Promise.all([wallet ? fetchMe(wallet.address) : Promise.resolve(null), fetchActivity(), fetchPayStats()]);
+    setMe(m); setAct(a); setPst(st);
+  }, [wallet]);
+  useEffect(() => { loadExtra(); const t = setInterval(loadExtra, 45000); return () => clearInterval(t); }, [loadExtra]);
+  const autoOn = (sym: string) => !!me?.auto.vaults.includes(sym);
+  const toggleAuto = async (sym: string) => {
+    if (!wallet || !live) return; setAutoBusy(true);
+    const cur = me?.auto.vaults || []; const next = cur.includes(sym) ? cur.filter(x => x !== sym) : [...cur, sym];
+    const ok = await saveAuto(wallet.address, !!me?.auto.faucet, next);
+    if (ok) { setMe(p => p ? { ...p, auto: { ...p.auto, vaults: next } } : p); setMsg({ ok: true, t: `Auto-claim ${next.includes(sym) ? 'on' : 'off'} for ${sym}.` }); if (next.includes(sym)) startVault(wallet.address, sym); }
+    else setMsg({ ok: false, t: 'Could not save auto-claim. Try again.' });
+    setAutoBusy(false);
+  };
+  const autoAll = async (on: boolean) => {
+    if (!wallet || !live) return; setAutoBusy(true);
+    const next = on ? VAULTS.filter(v => states[v.sym]?.trust && (states[v.sym]?.balance || 0) > 0).map(v => v.sym) : [];
+    const ok = await saveAuto(wallet.address, !!me?.auto.faucet, next);
+    if (ok) { setMe(p => p ? { ...p, auto: { ...p.auto, vaults: next } } : p); next.forEach(x => startVault(wallet.address, x)); setMsg({ ok: true, t: on ? `Auto-claim on for ${next.length} vault${next.length === 1 ? '' : 's'}.` : 'Auto-claim off.' }); }
+    else setMsg({ ok: false, t: 'Could not save auto-claim. Try again.' });
+    setAutoBusy(false);
+  };
+  const lastClaimOf = (sym: string) => me?.vaultLast?.[sym] || logs.find(l => l.sym === sym)?.ts || null;
+  const ago = (t: number | null) => { if (!t) return 'Never'; const d = now - t; return d < 6e4 ? 'Just now' : d < 3.6e6 ? `${Math.floor(d / 6e4)}m ago` : d < 864e5 ? `${Math.floor(d / 3.6e6)}h ago` : `${Math.floor(d / 864e5)}d ago`; };
 
   const kLast = (a: string, s: string) => `rw_last_${CHAIN.id}_${s}_${a}`;
   const kLog = (a: string) => `rw_logs_${CHAIN.id}_${a}`;
@@ -94,7 +125,7 @@ const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
       const t = Date.now(); localStorage.setItem(kLast(wallet.address, v.sym), String(t)); setLast(p => ({ ...p, [v.sym]: t }));
       const entry: Log = { id: `${t}`, sym: v.sym, amount: r.amount || 0, ts: t, hash: r.hash }; const nl = [entry, ...logs].slice(0, 40); setLogs(nl); localStorage.setItem(kLog(wallet.address), JSON.stringify(nl));
       if (v.sym === 'LOVE') onUpdateBalance(externalBalance + (r.amount || 0));
-      setMsg({ ok: true, t: `${fmt(r.amount || 0, 4)} ${v.sym} sent to your wallet.`, hash: r.hash }); load(); setBusy(null); return true;
+      setMsg({ ok: true, t: `${fmt(r.amount || 0, 4)} ${v.sym} sent to your wallet.`, hash: r.hash }); load(); loadExtra(); setBusy(null); return true;
     }
     if (r.nextClaimAt) { const lt = r.nextClaimAt - DAY; localStorage.setItem(kLast(wallet.address, v.sym), String(lt)); setLast(p => ({ ...p, [v.sym]: lt })); }
     setMsg({ ok: false, t: r.error || 'Claim failed.' }); setBusy(null); return false;
@@ -127,7 +158,7 @@ const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
         </div>
       </header>
 
-      {!live && <div className="rise rounded-2xl px-5 py-3.5 text-sm font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/25">The rewards payout service is not deployed for this site yet, so claims are paused. Your balances, accruals and the vault reserves below are live from the ledger.</div>}
+      {!live && <div className="rise rounded-2xl px-5 py-3.5 text-sm font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/25">The rewards payout service is not connected, so claims are paused. Your balances, accruals and the vault reserves below are live from the ledger.</div>}
       {msg && (
         <div className={`rise flex items-start gap-2 rounded-2xl px-5 py-3.5 text-sm font-bold ${msg.ok ? 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/25' : 'text-red-300 bg-red-500/10 border border-red-500/25'}`}>
           {msg.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertCircle size={16} className="mt-0.5 shrink-0" />}
@@ -142,8 +173,16 @@ const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
         <Stat icon={Sparkles} label="LOVE earned" value={fmt(loveEarned, 2)} hint={`${logs.length} claims on this device`} />
       </section>
 
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-4 rise rise-1">
+        <Stat icon={ActIcon} label="Network payouts" value={pst ? (pst.totals.all?.count || 0).toLocaleString() : '-'} hint="All claims paid by the service" />
+        <Stat icon={Coins} label="Rewards paid" value={pst ? (Object.entries(pst.totals).filter(([k]) => k !== 'all' && k !== 'since' && k !== 'faucet').reduce((a, [, v]: any) => a + (v.count || 0), 0)).toLocaleString() : '-'} hint="Vault claims" />
+        <Stat icon={Repeat} label="Auto-claim wallets" value={pst ? pst.autoEnrolled.toLocaleString() : '-'} hint={`${me?.auto.vaults.length || 0} vaults on for you`} />
+        <Stat icon={Clock} label="Your last claim" value={ago(Math.max(0, ...VAULTS.map(v => lastClaimOf(v.sym) || 0)) || null)} hint="Across all vaults" />
+      </section>
+
       <section className="space-y-5 rise rise-2">
-        <div><div className="text-[10px] font-extrabold uppercase tracking-[0.24em] text-zinc-500">Reward vaults</div><h2 className="text-2xl md:text-3xl font-black text-white tracking-tight mt-1">Choose what to earn</h2></div>
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-[10px] font-extrabold uppercase tracking-[0.24em] text-zinc-500">Reward vaults</div><h2 className="text-2xl md:text-3xl font-black text-white tracking-tight mt-1">Choose what to earn</h2></div>
+          {wallet && live && <div className="flex gap-2"><button onClick={() => autoAll(true)} disabled={autoBusy} className="btn-primary h-10 px-4 text-[11px] cursor-pointer disabled:opacity-50"><Repeat size={12} /> Auto-claim all</button><button onClick={() => autoAll(false)} disabled={autoBusy || !me?.auto.vaults.length} className="btn-ghost h-10 px-4 text-[11px] cursor-pointer disabled:opacity-50">Turn off</button></div>}</div>
         {!wallet && <div className="surface p-6 flex items-center gap-3 text-sm font-semibold text-zinc-300"><WalletIcon size={16} className="text-primary" /> Connect a wallet in the Wallet tab to see your balances and claim.</div>}
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
           {rows.map(({ v, c, s }) => {
@@ -174,6 +213,13 @@ const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
                     : <button onClick={() => doClaim(v)} disabled={!c.ready || !!busy || !live} className="btn-primary h-11 w-full text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">{busy === v.sym ? 'Sending…' : c.ready ? `Claim ${c.day.toFixed(4)} ${v.sym}` : 'Accruing'}</button>}
                 </div>
                 <div className="relative flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest">
+                  <span className="text-zinc-600">Last claim</span><span className="text-zinc-300">{ago(lastClaimOf(v.sym))}</span>
+                </div>
+                {wallet && live && <button onClick={() => toggleAuto(v.sym)} disabled={autoBusy || !s?.trust} className="relative flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest cursor-pointer disabled:opacity-40">
+                  <span className="text-zinc-600 flex items-center gap-1"><Repeat size={10} /> Auto-claim</span>
+                  <span className={`px-2.5 py-1 rounded-full ${autoOn(v.sym) ? 'text-white' : 'text-zinc-500 border border-white/10'}`} style={autoOn(v.sym) ? { background: 'var(--primary-gradient)' } : undefined}>{autoOn(v.sym) ? 'On' : 'Off'}</span>
+                </button>}
+                <div className="relative flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest">
                   <span className="text-zinc-600">Reserve</span>
                   <span className={s?.reserve == null ? 'text-zinc-600' : resLow ? 'text-amber-400' : 'text-emerald-400'}>{s?.reserve == null ? (loading ? '…' : '-') : `${fmt(s.reserve, 0)} ${v.sym}`}</span>
                 </div>
@@ -181,6 +227,31 @@ const Staking: React.FC<Props> = ({ externalBalance, onUpdateBalance }) => {
             );
           })}
         </div>
+      </section>
+
+      <section className="surface p-7 rise rise-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div className="flex items-center gap-2 text-white font-black text-lg"><Landmark size={18} className="text-primary" /> {CHAIN.isLuma ? 'Genesis wallet' : 'rphat wallet'} reserves</div>
+          {payAddr && <a href={`${cfg.explorer}/accounts/${payAddr}`} target="_blank" rel="noreferrer" className="text-[11px] font-bold text-zinc-400 hover:text-white flex items-center gap-1 num break-all">{payAddr} <ExternalLink size={11} /></a>}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          {VAULTS.map(v => { const r = states[v.sym]?.reserve; return (
+            <div key={v.sym} className="rounded-2xl px-4 py-3.5 bg-black/30 border border-white/5">
+              <div className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-zinc-500">{v.sym}</div>
+              <div className="text-lg font-black text-white num">{r == null ? (loading ? '…' : '-') : fmt(r, 0)}</div>
+              <div className="text-[10px] font-bold text-zinc-600">{r != null && r > 0 ? `≈ ${Math.floor(r * 0.02).toLocaleString()} max/claim` : 'Empty'}</div>
+            </div>); })}
+        </div>
+      </section>
+
+      <section className="surface overflow-hidden rise rise-3">
+        <div className="px-6 py-4 border-b border-white/5 flex items-center gap-2 text-white font-black"><ActIcon size={16} className="text-primary" /> Network activity</div>
+        {act.length === 0 ? <div className="px-6 py-10 text-center text-sm text-zinc-500 font-semibold">No payouts recorded yet.</div>
+          : act.slice(0, 10).map(a => (
+            <a key={a.hash} href={explorerTx(a.hash)} target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 px-6 py-3 border-b border-white/5 last:border-0 hover:bg-white/[0.025] transition-colors">
+              <div className="min-w-0"><div className="text-sm font-black text-white">{a.kind === 'faucet' ? 'Faucet' : 'Reward'} · {a.token}</div><div className="text-[11px] text-zinc-500 font-semibold truncate">{a.to.slice(0, 8)}…{a.to.slice(-5)} · {ago(a.ts)}</div></div>
+              <div className="text-sm font-black text-emerald-400 num shrink-0">+{fmt(a.amount, 4)}</div>
+            </a>))}
       </section>
 
       <section className="grid lg:grid-cols-[1.1fr_1fr] gap-6 rise rise-3">

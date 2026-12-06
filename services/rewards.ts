@@ -43,7 +43,7 @@ export interface RewardResult { ok: boolean; hash?: string; amount?: number; err
 export async function claimReward(address: string, token: string): Promise<RewardResult> {
   if (!FAUCET_URL) return { ok: false, error: 'The rewards payout service is not deployed for this site yet.' };
   try {
-    const r = await fetch(`${FAUCET_URL}/rewards/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, token }) });
+    const r = await fetch(`${FAUCET_URL}/lc/rewards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, token }) });
     const j: any = await r.json().catch(() => ({}));
     if (r.ok && j.hash) return { ok: true, hash: j.hash, amount: j.amount };
     return { ok: false, error: j.error || `Payout service returned ${r.status}`, nextClaimAt: j.nextClaimAt };
@@ -54,8 +54,28 @@ export async function claimReward(address: string, token: string): Promise<Rewar
 export async function startVault(address: string, token: string): Promise<number | null> {
   if (!FAUCET_URL) return null;
   try {
-    const r = await fetch(`${FAUCET_URL}/rewards/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, token, start: true }) });
+    const r = await fetch(`${FAUCET_URL}/lc/rewards`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, token, start: true }) });
     const j: any = await r.json().catch(() => ({}));
     return r.ok && j.nextClaimAt ? j.nextClaimAt : null;
   } catch { return null; }
+}
+
+export interface MeInfo { faucetLast: number | null; vaultLast: Record<string, number | null>; vaultNext: Record<string, number | null>; auto: { faucet: boolean; vaults: string[] }; }
+export async function fetchMe(address: string): Promise<MeInfo | null> {
+  if (!FAUCET_URL) return null;
+  try { const j: any = await (await fetch(`${FAUCET_URL}/lc/me?chain=${CHAIN.id}&address=${encodeURIComponent(address)}`)).json(); return j.ok ? j : null; } catch { return null; }
+}
+export interface Activity { ts: number; kind: 'faucet' | 'reward'; token: string; to: string; amount: number; hash: string; }
+export async function fetchActivity(): Promise<Activity[]> {
+  if (!FAUCET_URL) return [];
+  try { const j: any = await (await fetch(`${FAUCET_URL}/lc/activity?chain=${CHAIN.id}`)).json(); return j.items || []; } catch { return []; }
+}
+export interface PayStats { totals: Record<string, { count: number; amount: number; since?: number }>; autoEnrolled: number; }
+export async function fetchPayStats(): Promise<PayStats | null> {
+  if (!FAUCET_URL) return null;
+  try { const j: any = await (await fetch(`${FAUCET_URL}/lc/stats?chain=${CHAIN.id}`)).json(); return j.ok ? { totals: j.totals || {}, autoEnrolled: j.autoEnrolled || 0 } : null; } catch { return null; }
+}
+export async function saveAuto(address: string, faucet: boolean, vaults: string[]): Promise<boolean> {
+  if (!FAUCET_URL) return false;
+  try { const r = await fetch(`${FAUCET_URL}/lc/auto`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, faucet, vaults }) }); return r.ok; } catch { return false; }
 }

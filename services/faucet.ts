@@ -8,7 +8,7 @@ import { openNode } from './portfolio';
 import { lumaToR } from './lumaAddr';
 import { LUMA_GENESIS_WALLET } from './network';
 
-export const FAUCET_URL: string = ((import.meta as any).env?.VITE_FAUCET_URL || '').replace(/\/$/, '');
+export const FAUCET_URL: string = ((import.meta as any).env?.VITE_FAUCET_URL || 'https://lovecoin-payout.aixalpha.workers.dev').replace(/\/$/, '');
 export const XRPL_PAYOUT_WALLET = 'rphatRpwXcPAo7CVm46dC78JAQ6kLMqb2M';
 export const STANDARD_CLAIM = 5;
 export const PREMIUM_CLAIM = 1000;
@@ -77,7 +77,7 @@ export interface ClaimResult { ok: boolean; hash?: string; amount?: number; erro
 export async function requestClaim(address: string, premium: boolean): Promise<ClaimResult> {
   if (!FAUCET_URL) return { ok: false, error: 'Payouts are not connected yet. The faucet payout service has not been deployed for this site.' };
   try {
-    const r = await fetch(`${FAUCET_URL}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, premium }) });
+    const r = await fetch(`${FAUCET_URL}/lc/faucet`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chain: CHAIN.id, address, premium }) });
     const j: any = await r.json().catch(() => ({}));
     if (r.ok && j.hash) return { ok: true, hash: j.hash, amount: j.amount };
     return { ok: false, error: j.error || `Payout service returned ${r.status}`, nextClaimAt: j.nextClaimAt };
