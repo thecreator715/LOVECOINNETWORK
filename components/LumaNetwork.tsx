@@ -45,7 +45,7 @@ ws.onopen = () => ws.send(JSON.stringify({ id: 1, command: "server_info" }));
 ws.onmessage = (e) => console.log(JSON.parse(e.data).result.info);`;
 
   return (
-    <div className="space-y-14 pb-24">
+    <div data-keep-chain className="space-y-14 pb-24">
       {/* HERO */}
       <section className="relative">
         <div className="grid lg:grid-cols-[1.25fr_1fr] gap-10 items-center">

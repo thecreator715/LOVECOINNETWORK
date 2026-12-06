@@ -22,6 +22,8 @@ import { BlackjackLove } from './components/BlackjackLove';
 import { PlinkoLove } from './components/PlinkoLove';
 import { AstroidLove } from './components/AstroidLove';
 import { LoveGames } from './components/LoveGames';
+import XrplOnlyGate from './components/XrplOnlyGate';
+import ChainText from './components/ChainText';
 import NetworkPage from './components/NetworkPage';
 import LumaNetwork from './components/LumaNetwork';
 import { NAV_GROUPS } from './components/Sidebar';
@@ -229,14 +231,16 @@ const App: React.FC = () => {
       case AppView.WALLET: return <Wallet />;
       case AppView.LOVEDOLLARS:
         return (
-          <LoveDollars
-            globalBalance={loveBalance}
-            onUpdateGlobalBalance={syncBalance}
-            deepLinkParams={deepLinkRedeem}
-            onClearDeepLinkParams={() => setDeepLinkRedeem(null)}
-          />
+          <XrplOnlyGate name="LoveBonds" onNavigate={handleNavigate}>
+            <LoveDollars
+              globalBalance={loveBalance}
+              onUpdateGlobalBalance={syncBalance}
+              deepLinkParams={deepLinkRedeem}
+              onClearDeepLinkParams={() => setDeepLinkRedeem(null)}
+            />
+          </XrplOnlyGate>
         );
-      case AppView.LOVE_FAUCET: return <LoveFaucet onUpdateBalance={syncBalance} />;
+      case AppView.LOVE_FAUCET: return <XrplOnlyGate name="The LOVE Faucet" onNavigate={handleNavigate}><LoveFaucet onUpdateBalance={syncBalance} /></XrplOnlyGate>;
       case AppView.LOVEPRIZE: return <LoveGames defaultTab="scratchers" onUpdateBalance={syncBalance} currentTheme={currentTheme} />;
       case AppView.LOVE_GAMES:
       case AppView.BLACKJACK_LOVE:
@@ -260,6 +264,7 @@ const App: React.FC = () => {
 
   return (
     <div className="relative flex h-dvh w-screen overflow-hidden font-sans flex-col md:flex-row" style={{ height: '100dvh' }}>
+      <ChainText />
       <div className="app-backdrop" />
       <div className="app-grain" />
 
@@ -343,7 +348,7 @@ const App: React.FC = () => {
               <span className="text-xs font-extrabold text-white num">{Math.floor(loveBalance).toLocaleString()}</span>
               <span className="text-[10px] font-bold text-zinc-400 tracking-widest">LOVE</span>
             </div>
-            <EcosystemFaucetWidget loveBalance={loveBalance} onUpdateBalance={syncBalance} onNavigate={handleNavigate} />
+            {!isLuma && <EcosystemFaucetWidget loveBalance={loveBalance} onUpdateBalance={syncBalance} onNavigate={handleNavigate} />}
           </div>
         </div>
 

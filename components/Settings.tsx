@@ -18,7 +18,7 @@ const Settings: React.FC<SettingsProps> = ({ onThemeChange, currentTheme, themes
   ];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-14 pb-24">
+    <div data-keep-chain className="max-w-5xl mx-auto space-y-14 pb-24">
       <PageHeader
         eyebrow={<><ShieldCheck size={12} /> Interface studio</>}
         title={<>Make it <span className="red-gradient-text">yours</span></>}

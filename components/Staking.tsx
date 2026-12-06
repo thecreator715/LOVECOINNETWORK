@@ -33,6 +33,8 @@ interface StakingProps {
   onUpdateBalance: (newVal: number) => void;
 }
 
+const APY_RATE = CHAIN.isLuma ? 0.05 : 0.25;
+const APY_PCT = CHAIN.isLuma ? 5 : 25;
 const RewardCalculator = ({ apy, tokenName }: { apy: string, tokenName: string }) => {
   const [amount, setAmount] = useState('1000');
   const numericApy = parseFloat(apy) / 100;
@@ -118,7 +120,12 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
   }, [isAutoCollect, canClaimYield, collecting, wallet]);
 
   // partner vaults
-  const rewards = [
+  const rewards = CHAIN.isLuma ? [
+    { name: 'LOVE', apy: '5%', hold: 'Any Amount', receive: 'Proportional LOVE' },
+    { name: 'AIX', apy: '5%', hold: 'Any Amount', receive: 'Proportional AIX' },
+    { name: 'UNION', apy: '5%', hold: 'Any Amount', receive: 'Proportional UNION' },
+    { name: 'BONSAI', apy: '5%', hold: 'Any Amount', receive: 'Proportional BONSAI' },
+  ] : [
     { name: 'DRIPPED', apy: '10%', hold: 'Any Amount', receive: 'Proportional DRIPPED' },
     { name: 'GOLDPEPE', apy: '100%', hold: 'Any Amount', receive: 'Proportional GOLDPEPE' },
     { name: 'JOY', apy: '100%', hold: 'Any Amount', receive: 'Proportional JOY' },
@@ -231,7 +238,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
 
       // Daily 25% APY yield math:
       // yield = balance * 0.25 * (elapsedDailyShare)
-      const yearlyYield = holdingsBalance * 0.25;
+      const yearlyYield = holdingsBalance * APY_RATE;
       const dailyYield = yearlyYield / 365;
       const yieldPerSecond = dailyYield / (24 * 3600);
 
@@ -364,7 +371,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
         onUpdateBalance(externalBalance + parseFloat(exactPayloadAmount));
         setHoldingsBalance(prev => prev + parseFloat(exactPayloadAmount));
         
-        setInfoMsg({ type: 'ok', text: `Successfully claims ${exactPayloadAmount} $LOVE with 25% APY payout!` });
+        setInfoMsg({ type: 'ok', text: `Successfully claims ${exactPayloadAmount} $LOVE with ${CHAIN.isLuma ? 5 : 25}% APY payout!` });
       } else {
         const rejectCode = (res.result.meta as any)?.TransactionResult || 'Rejected';
         setInfoMsg({ type: 'err', text: `XRPL Ledger rejected transaction with code: ${rejectCode}` });
@@ -388,9 +395,9 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
   const percentageToUnlock = Math.min(100, (currentElapsedSeconds / totalCooldownSeconds) * 100);
 
   // Estimates math
-  const estDaily = (holdingsBalance * 0.25) / 365;
-  const estMonthly = (holdingsBalance * 0.25) / 12;
-  const estYearly = holdingsBalance * 0.25;
+  const estDaily = (holdingsBalance * APY_RATE) / 365;
+  const estMonthly = (holdingsBalance * APY_RATE) / 12;
+  const estYearly = holdingsBalance * APY_RATE;
 
   return (
     <div className="space-y-10 pb-20 animate-in fade-in duration-1000 max-w-6xl mx-auto px-4">
@@ -428,7 +435,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
               : 'border-transparent text-zinc-500 hover:text-white'
           }`}
         >
-          <Percent size={14} /> Connected Wallet Holdings (25% APY)
+          <Percent size={14} /> Connected Wallet Holdings ({APY_PCT}% APY)
         </button>
         <button
           onClick={() => setActiveTab('PARTNERS')}
@@ -507,7 +514,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
                   APY ACCRUAL VELOCITY TAPE
                 </span>
                 <div className="text-sm font-black text-white">
-                  +{( (holdingsBalance * 0.25) / 365 / 24 / 3600 ).toFixed(8)} <span className="text-[9px] text-zinc-400">$LOVE/sec</span>
+                  +{( (holdingsBalance * APY_RATE) / 365 / 24 / 3600 ).toFixed(8)} <span className="text-[9px] text-zinc-400">$LOVE/sec</span>
                 </div>
                 <div className="w-full bg-zinc-900 h-1.5 rounded-full overflow-hidden mt-3 border border-white/5">
                   <div 
@@ -556,7 +563,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
                   ) : (
                     <Sparkles size={16} className="animate-pulse" />
                   )}
-                  {collecting ? "Processing Claims..." : wallet === null ? "SIMULATE YIELD CLAIM (DEMO)" : canClaimYield ? "COLLECT 25% APY YIELD" : `COOLDOWN: ${timeUntilUnlock}`}
+                  {collecting ? "Processing Claims..." : wallet === null ? "SIMULATE YIELD CLAIM (DEMO)" : canClaimYield ? `COLLECT ${APY_PCT}% APY YIELD` : `COOLDOWN: ${timeUntilUnlock}`}
                 </button>
 
                 {wallet === null && (
@@ -585,7 +592,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
             {/* Holdings & Yield Estimates Bracket */}
             <div className="glass-panel p-6 rounded-[2.5rem] border border-white/5 bg-zinc-950/40 relative overflow-hidden flex flex-col">
               <h4 className="text-[10px] text-zinc-550 font-black uppercase tracking-widest mb-4 flex items-center gap-1.5 border-b border-white/5 pb-2">
-                <Percent size={11} className="themed-text" /> 25% APY Hold Projections
+                <Percent size={11} className="themed-text" /> {APY_PCT}% APY Hold Projections
               </h4>
 
               <div className="space-y-4">
@@ -594,7 +601,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
                     <span className="text-[7.5px] text-zinc-600 block uppercase font-black tracking-widest">Est. Hourly Return</span>
                     <span className="text-white font-black text-xs font-mono">{(estDaily / 24).toFixed(4)} $LOVE</span>
                   </div>
-                  <span className="text-[9px] text-green-500 font-extrabold">+25% APY</span>
+                  <span className="text-[9px] text-green-500 font-extrabold">+{APY_PCT}% APY</span>
                 </div>
 
                 <div className="flex justify-between items-center p-3.5 bg-zinc-950/80 rounded-xl border border-white/5">
@@ -602,7 +609,7 @@ const Staking: React.FC<StakingProps> = ({ externalBalance, onUpdateBalance }) =
                     <span className="text-[7.5px] text-zinc-600 block uppercase font-black tracking-widest">Est. Daily (24h) return</span>
                     <span className="text-white font-black text-xs font-mono">{estDaily.toFixed(3)} $LOVE</span>
                   </div>
-                  <span className="text-[9px] text-green-500 font-extrabold">+25% APY</span>
+                  <span className="text-[9px] text-green-500 font-extrabold">+{APY_PCT}% APY</span>
                 </div>
 
                 <div className="flex justify-between items-center p-3.5 bg-zinc-950/80 rounded-xl border border-white/5 font-sans">

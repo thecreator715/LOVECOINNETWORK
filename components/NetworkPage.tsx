@@ -32,7 +32,7 @@ const NetworkPage: React.FC = () => {
       ];
 
   return (
-    <div className="space-y-12 pb-24 max-w-6xl mx-auto w-full">
+    <div data-keep-chain className="space-y-12 pb-24 max-w-6xl mx-auto w-full">
       <PageHeader
         eyebrow={<><Globe2 size={12} /> Network</>}
         title={<>LOVE on <span className="red-gradient-text">{cfg.name}</span></>}

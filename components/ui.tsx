@@ -88,7 +88,7 @@ export const NetworkToggle: React.FC<{ compact?: boolean }> = ({ compact }) => {
     { id: 'LUMA', label: 'LUMA' },
   ];
   return (
-    <div className="net-toggle" data-on={network} role="group" aria-label="Network">
+    <div data-keep-chain className="net-toggle" data-on={network} role="group" aria-label="Network">
       <span className="thumb" />
       {items.map(i => (
         <button key={i.id} aria-pressed={network === i.id} onClick={() => setNetwork(i.id)} style={compact ? { padding: '0.4rem 0.8rem' } : undefined}>
