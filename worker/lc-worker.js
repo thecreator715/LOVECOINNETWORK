@@ -311,12 +311,21 @@ async function verifyFee(chain, hash, address) {
   if (!memo.includes('HEARTBEAT_PLAY')) throw new Error('Payment memo does not match a Heartbeat play.');
   if (!(parseFloat(d.value) >= HB.FEE)) throw new Error(`Play fee is ${HB.FEE} LOVE.`);
 }
-async function heartName(env, chain, address, name) {
+async function heartName(env, chain, address, name, hash) {
   const n = cleanName(name); if (n.length < 3) return { status: 400, error: 'Names need 3 to 16 letters, numbers, spaces, dots, dashes or underscores.' };
+  if (!hash) return { status: 400, error: 'Sign the name with your wallet to save it.' };
+  if (await env.CLAIMS.get(`hbnh:${chain}:${hash}`)) return { status: 400, error: 'That signature was already used.' };
+  try {
+    const { tx } = await getTx(chain, hash);
+    if (tx.TransactionType !== 'AccountSet') throw new Error('Not a name signature.');
+    if ((await toR(tx.Account)) !== address) throw new Error('Signature was not made by this wallet.');
+    const memo = (tx.Memos || []).map(m => unhexStr(m.Memo?.MemoData)).join('|');
+    if (memo !== `HBNAME:${n}`) throw new Error('Signature does not match this name.');
+  } catch (e) { return { status: 400, error: String(e.message || e).slice(0, 160) }; }
+  await env.CLAIMS.put(`hbnh:${chain}:${hash}`, address, { expirationTtl: 90 * 86400 });
   await env.CLAIMS.put(`hn:${chain}:${address}`, n); return { status: 200, ok: true, name: n };
 }
-async function heartStart(env, chain, address, payHash, name) {
-  if (name) await heartName(env, chain, address, name).catch(() => {});
+async function heartStart(env, chain, address, payHash) {
   const last = await getN(env, `hl:${chain}:${address}`);
   if (last && Date.now() - last < HB.COOLDOWN) return { status: 429, error: 'The heart is resting. Wait a moment before the next round.', nextAt: last + HB.COOLDOWN };
   const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0;
@@ -431,8 +440,8 @@ async function handle(req, env, url) {
     if (p === '/lc/bond/register') { const r = await bondRegister(env, chain, address, String(b.serial || ''), String(b.payHash || '')); return J(r, r.status); }
     if (p === '/lc/bond/redeem') { const r = await bondRedeem(env, chain, address, String(b.nftId || ''), String(b.burnHash || '')); return J(r, r.status); }
     if (p === '/lc/bond/refund') { const r = await bondRefund(env, chain, address, String(b.serial || ''), String(b.payHash || '')); return J(r, r.status); }
-    if (p === '/lc/heart/start') { const r = await heartStart(env, chain, address, String(b.payHash || ''), b.name); return J(r, r.status); }
-    if (p === '/lc/heart/name') { const r = await heartName(env, chain, address, b.name); return J(r, r.status); }
+    if (p === '/lc/heart/start') { const r = await heartStart(env, chain, address, String(b.payHash || '')); return J(r, r.status); }
+    if (p === '/lc/heart/name') { const r = await heartName(env, chain, address, b.name, String(b.hash || '')); return J(r, r.status); }
     if (p === '/lc/heart/claim') { const r = await heartClaim(env, chain, address, b); return J(r, r.status); }
     if (p === '/lc/auto') {
       const reg = { faucet: !!b.faucet, vaults: (Array.isArray(b.vaults) ? b.vaults : []).map(x => String(x).toUpperCase()).filter(x => REW[chain][x]) };

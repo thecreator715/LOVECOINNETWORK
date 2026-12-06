@@ -122,10 +122,18 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
   }, [wallet, best]);
 
   const saveName = async () => {
-    const n = name.replace(/[^A-Za-z0-9 _.\-]/g, '').trim().slice(0, 16); setName(n);
+    const n = name.replace(/[^A-Za-z0-9 _.\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16); setName(n);
     if (n.length < 3) { setNameMsg('Use 3 to 16 letters or numbers.'); return; }
     localStorage.setItem('hb_name', n);
-    if (wallet && FAUCET_URL) { const j = await post('/lc/heart/name', { address: wallet.address, name: n }); setNameMsg(j.ok ? 'Name saved.' : (j.error || 'Could not save.')); loadBoard(); } else setNameMsg('Saved on this device. Connect a wallet to appear on the board.');
+    if (!wallet || !FAUCET_URL) { setNameMsg('Connect a wallet in the Wallet tab to put your name on the board.'); return; }
+    setNameMsg('Sign with your wallet…'); setBusy(true);
+    try {
+      const tx: any = { TransactionType: 'AccountSet', Account: wallet.address, Memos: [{ Memo: { MemoType: hexStr('app'), MemoData: hexStr(`HBNAME:${n}`) } }] };
+      const hash: string = await executeWithXrplFailover(async (client: any) => { const r: any = await client.submitAndWait(wallet.sign(await client.autofill(tx)).tx_blob); const c = r?.result?.meta?.TransactionResult; if (c !== 'tesSUCCESS') throw new Error(c || 'Signature rejected'); return r.result.hash as string; });
+      const j = await post('/lc/heart/name', { address: wallet.address, name: n, hash });
+      setNameMsg(j.ok ? 'Name saved to your wallet.' : (j.error || 'Could not save.')); loadBoard();
+    } catch (e: any) { setNameMsg(String(e?.message || e).slice(0, 120)); }
+    setBusy(false);
   };
   const payFee = async (): Promise<string> => {
     const dest = board?.feeWallet || await reserveWallet(); if (!dest) throw new Error('Fee wallet unavailable.');
@@ -139,7 +147,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
       try {
         let payHash = '';
         if (board?.me && board.me.freeLeft <= 0) payHash = await payFee();
-        const j = await post('/lc/heart/start', { address: wallet.address, name: name || undefined, payHash: payHash || undefined });
+        const j = await post('/lc/heart/start', { address: wallet.address, payHash: payHash || undefined });
         if (j.ok) id = j.id; else { setErr(j.error || 'Could not start a paid round.'); loadBoard(); setBusy(false); return; }
       } catch (e: any) { setErr(String(e?.message || e).slice(0, 140)); setBusy(false); return; }
       setBusy(false); loadBoard();
@@ -204,7 +212,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
           <div className="rounded-3xl p-6 space-y-3" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
             <div className="flex items-center gap-2 text-white font-black" style={{ fontFamily: SERIF }}><Swords size={16} style={{ color: GOLD }} /> Your campaign</div>
             <div className="flex gap-2"><input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && saveName()} maxLength={16} placeholder="Your name on the board" className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-black/40 border border-white/10 text-white text-sm" /><button onClick={saveName} className="h-10 px-4 rounded-xl text-xs font-black cursor-pointer text-black" style={{ background: GOLD }}>Save</button></div>
-            {nameMsg && <div className="text-[11px] text-zinc-400">{nameMsg}</div>}
+            <div className="text-[11px] text-zinc-500">{nameMsg || 'Saving signs a tiny network transaction from your wallet, so only you can set your name.'}</div>
             {[['Free rounds left', me ? `${me.freeLeft} / ${board?.free ?? 35}` : '-'], ['Best tap count', best], ['Prize earned today', me && board ? `${me.usedToday.toFixed(2)} / ${board.dailyCap}` : '-'], ['Per tap', `${TAP} LOVE`], ['Round after free', `${fee} LOVE`]].map(([k, v]) => <div key={String(k)} className="flex justify-between text-sm border-b border-white/5 pb-2 last:border-0"><span className="text-zinc-400">{k}</span><span className="font-black text-white num">{v}</span></div>)}
           </div>
           <div className="rounded-3xl p-6" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
