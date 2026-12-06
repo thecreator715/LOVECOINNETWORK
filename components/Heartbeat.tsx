@@ -25,6 +25,7 @@ const post = async (path: string, body: any) => {
 export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
   const { cfg } = useNetwork();
   const mount = useRef<HTMLDivElement>(null);
+  const finishRef = useRef<() => void>(() => {});
   const [wallet, setWallet] = useState<xrpl.Wallet | null>(null);
   const [phase, setPhase] = useState<'idle' | 'count' | 'play' | 'done'>('idle');
   const [count, setCount] = useState(3);
@@ -103,7 +104,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
       core.intensity = 4 + h * 40 + pump(ph) * 8; back.intensity = 14 + h * 40;
       const p = pg.attributes.position as THREE.BufferAttribute; for (let i = 0; i < N; i++) { let y = p.getY(i) + dt * spd[i] * (0.4 + h * 3 + (inBonus ? 2 : 0)); if (y > 3.2) { y = -3.2; p.setX(i, (Math.random() - 0.5) * 7); } p.setY(i, y); } p.needsUpdate = true; pm.size = 0.04 + h * 0.04; pm.color.set(inBonus ? '#ffe08a' : '#ff9a4a');
       renderer.render(scene, cam);
-      if (now - lastHud > 90) { lastHud = now; const left = st.phase === 'play' ? Math.max(0, ROUND_MS - (now - st.start)) : ROUND_MS; setHud({ taps: st.taps, left, heat: st.heat, mult: inBonus ? st.mult : 1, bonusLeft: inBonus ? st.bonusUntil - now : 0, earned: st.earned }); if (st.phase === 'play' && left <= 0) finish(); }
+      if (now - lastHud > 90) { lastHud = now; const left = st.phase === 'play' ? Math.max(0, ROUND_MS - (now - st.start)) : ROUND_MS; setHud({ taps: st.taps, left, heat: st.heat, mult: inBonus ? st.mult : 1, bonusLeft: inBonus ? st.bonusUntil - now : 0, earned: st.earned }); if (st.phase === 'play' && left <= 0) finishRef.current(); }
     };
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); ro.disconnect(); cv.removeEventListener('pointerdown', onDown); renderer.dispose(); geo.dispose(); mat.dispose(); pg.dispose(); pm.dispose(); host.removeChild(cv); };
@@ -120,6 +121,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
       else setRes({ ...r, err: j.error });
     }
   }, [wallet, best]);
+  finishRef.current = finish;
 
   const saveName = async () => {
     const n = name.replace(/[^A-Za-z0-9 _.\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16); setName(n);
