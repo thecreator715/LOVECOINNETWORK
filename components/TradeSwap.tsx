@@ -515,8 +515,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
         <div className="lg:col-span-6 order-1 lg:order-2 flex flex-col">
           <Panel title="Swap" className="flex-1" icon={<ArrowDownUp className="w-4 h-4 text-primary" />} meta={SHORT}>
             <div className="space-y-3">
-              <div className="flex gap-2 flex-wrap">{tokens.map((t, i) => ({ t, i })).filter(({ t, i }) => !t.extra || i === ti).map(({ t, i }) => (
-                <button key={t.sym + t.issuer} onClick={() => setTi(i)} style={i === ti ? tint(0.16) : undefined} className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${i === ti ? "text-white border-primary" : "text-zinc-400 border-white/10 hover:text-white"}`}>{t.sym}/{NATIVE}</button>))}</div>
+              <div className="flex gap-1.5 flex-nowrap overflow-x-auto">{tokens.map((t, i) => ({ t, i })).filter(({ t, i }) => !t.extra || i === ti).map(({ t, i }) => (
+                <button key={t.sym + t.issuer} onClick={() => setTi(i)} style={i === ti ? tint(0.16) : undefined} title={`${t.sym}/${NATIVE}`} className={`flex-1 min-w-0 truncate px-2 py-1.5 rounded-lg text-[11px] font-extrabold border cursor-pointer ${i === ti ? "text-white border-primary" : "text-zinc-400 border-white/10 hover:text-white"}`}>{t.sym}</button>))}</div>
               <div className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-3 flex items-center justify-between gap-2 text-xs">
                 {wallet ? (<><div className="min-w-0"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">Connected wallet{balState === "cached" ? " · last known balances" : ""}</div><div className="text-white truncate" style={MONO}>{shownAddr.slice(0, 7)}…{shownAddr.slice(-5)}</div></div>
                   {wallets.length > 1 && <select value={seed || ""} onChange={(e) => pickWallet(e.target.value)} className="bg-transparent text-zinc-300 text-xs border border-white/10 rounded-lg px-2 py-1">{wallets.map((w2) => <option key={w2.address} value={w2.seed} className="bg-black">{w2.address.slice(0, 6)}…{w2.address.slice(-4)}</option>)}</select>}</>)
@@ -633,8 +633,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
 
       {/* liquidity pools manager */}
       <Panel title="Liquidity pools" icon={<Droplets className="w-4 h-4 text-primary" />} meta={busy ? "Loading" : pool.exists ? "AMM live" : online === "online" ? "No pool yet" : "Node offline"}>
-        <div className="flex gap-2 flex-wrap mb-4">{tokens.map((t, i) => ({ t, i })).filter(({ t, i }) => !t.extra || i === ti).map(({ t, i }) => (
-          <button key={t.sym + t.issuer} onClick={() => setTi(i)} style={i === ti ? tint(0.16) : undefined} className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${i === ti ? "text-white border-primary" : "text-zinc-400 border-white/10 hover:text-white"}`}>{t.sym}/{NATIVE}</button>))}</div>
+        <div className="flex gap-1.5 flex-nowrap overflow-x-auto mb-4">{tokens.map((t, i) => ({ t, i })).filter(({ t, i }) => !t.extra || i === ti).map(({ t, i }) => (
+          <button key={t.sym + t.issuer} onClick={() => setTi(i)} style={i === ti ? tint(0.16) : undefined} title={`${t.sym}/${NATIVE}`} className={`flex-1 min-w-0 truncate px-2 py-1.5 rounded-lg text-[11px] font-extrabold border cursor-pointer ${i === ti ? "text-white border-primary" : "text-zinc-400 border-white/10 hover:text-white"}`}>{t.sym}</button>))}</div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
           {[[`Pool ${tok.sym}`, pool.exists ? fmt(pool.a, 2) : "—"], [`Pool ${NATIVE}`, pool.exists ? fmt(pool.b, 2) : "—"], ["Trading fee", pool.fee != null ? `${pool.fee}%` : "—"], ["Pool price", ratio ? `1 ${tok.sym} = ${fmt(ratio, 6)} ${NATIVE}` : "—"],
             ["Your LP tokens", wallet && pool.exists ? fmt(pool.lp ?? 0, 6) : "—"], ["Total LP tokens", pool.exists ? fmt(pool.total, 4) : "—"], ["Your share", share != null ? `${share.toFixed(share < 0.01 ? 4 : 2)}%` : pool.exists && wallet ? "0%" : "—"],
