@@ -172,7 +172,8 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
   const [flip, setFlip] = useState(false);
   const [amount, setAmount] = useState("100");
   const [slip, setSlip] = useState("1");
-  const [tab, setTab] = useState<"pool" | "portfolio">("pool");
+  const [tab, setTab] = useState<"pool" | "portfolio" | "mine">("pool");
+  const [q, setQ] = useState("");
   const tok = tokens[Math.min(ti, tokens.length - 1)] || tokens[0];
   useEffect(() => {
     if (!initialAsset) return;
@@ -192,9 +193,10 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
   // Read the exact on-chain currency codes from each issuer
   const discover = useCallback(async () => {
     const out: Record<string, string[]> = {};
-    for (const t of tokens) { try { const r = await request("gateway_balances", { account: t.issuer, ledger_index: "validated" }); out[t.issuer] = Object.keys(r?.obligations || {}); } catch {} }
+    const list = tokens.filter((t) => !t.extra || (tok && t.issuer === tok.issuer));
+    for (const t of list) { try { const r = await request("gateway_balances", { account: t.issuer, ledger_index: "validated" }); out[t.issuer] = Object.keys(r?.obligations || {}); } catch {} }
     setDisc((d) => ({ ...d, ...out }));
-  }, [tokens.map((t) => t.issuer).join(",")]);
+  }, [tokens.filter((t) => !t.extra).map((t) => t.issuer).join(","), tok?.issuer]);
 
   const findPool = async (t: Token, account?: string): Promise<{ p: PoolInfo; code: string } | null> => {
     for (const code of t.codes) {
@@ -261,8 +263,9 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
       tokens.forEach((t) => { const l = lines.find((x) => x.account === t.issuer && t.codes.includes(x.currency)); b[t.sym] = l ? Number(l.balance) : 0; has[t.sym] = !!l; });
       if (!CHAIN.isLuma) lines.forEach((l) => {
         const nm = decodeCur(l.currency);
-        if (!tokens.some((t) => t.issuer === l.account && t.codes.includes(l.currency)) && nm.toUpperCase() !== "XRP" && !ex.some((e) => e.issuer === l.account && e.sym === nm)) ex.push({ sym: nm, issuer: l.account, codes: [l.currency], extra: true });
+        if (/^[A-Za-z0-9._-]{2,12}$/.test(nm) && Number(l.balance) > 0 && !tokens.some((t) => t.issuer === l.account && t.codes.includes(l.currency)) && nm.toUpperCase() !== "XRP" && !ex.some((e) => e.issuer === l.account && e.sym === nm)) ex.push({ sym: nm, issuer: l.account, codes: [l.currency], extra: true });
       });
+      ex.length = Math.min(ex.length, 80);
       ex.forEach((e) => { const l = lines.find((x) => x.account === e.issuer && x.currency === e.codes[0]); b[e.sym] = l ? Number(l.balance) : 0; has[e.sym] = true; });
       if (ex.length) setExtra((cur) => { const k = (a: Token[]) => a.map((x) => x.issuer + x.sym).join("|"); return k(cur) === k(ex) ? cur : ex; });
       setBals(b); setHaveLine(has); setBalState("live");
@@ -383,10 +386,10 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
     if (online !== "online") return;
     setEcoBusy(true);
     const out: Record<string, { price: number | null; pool: boolean }> = {};
-    await Promise.all(tokens.map(async (t) => { const f = await findPool(t); out[t.sym] = { price: f?.p.a && f.p.b ? f.p.b / f.p.a : null, pool: !!f }; }));
+    await Promise.all(tokens.filter((t) => !t.extra).map(async (t) => { const f = await findPool(t); out[t.sym] = { price: f?.p.a && f.p.b ? f.p.b / f.p.a : null, pool: !!f }; }));
     setEco(out); setEcoBusy(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [online, tokens.map((t) => t.issuer + t.codes.join("")).join(",")]);
+  }, [online, tokens.filter((t) => !t.extra).map((t) => t.issuer + t.codes.join("")).join(",")]);
   useEffect(() => { if (tab === "portfolio") loadEco(); }, [tab, loadEco]);
 
   /* ---- pool manager ---- */
@@ -512,7 +515,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
         <div className="lg:col-span-6 order-1 lg:order-2 flex flex-col">
           <Panel title="Swap" className="flex-1" icon={<ArrowDownUp className="w-4 h-4 text-primary" />} meta={SHORT}>
             <div className="space-y-3">
-              <div className="flex gap-2 flex-wrap">{tokens.map((t, i) => (
+              <div className="flex gap-2 flex-wrap">{tokens.map((t, i) => ({ t, i })).filter(({ t, i }) => !t.extra || i === ti).map(({ t, i }) => (
                 <button key={t.sym + t.issuer} onClick={() => setTi(i)} style={i === ti ? tint(0.16) : undefined} className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${i === ti ? "text-white border-primary" : "text-zinc-400 border-white/10 hover:text-white"}`}>{t.sym}/{NATIVE}</button>))}</div>
               <div className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-3 flex items-center justify-between gap-2 text-xs">
                 {wallet ? (<><div className="min-w-0"><div className="text-[10px] tracking-[0.14em] uppercase font-bold text-zinc-500">Connected wallet{balState === "cached" ? " · last known balances" : ""}</div><div className="text-white truncate" style={MONO}>{shownAddr.slice(0, 7)}…{shownAddr.slice(-5)}</div></div>
@@ -555,9 +558,9 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
 
         {/* right: two tabs */}
         <div className="lg:col-span-3 order-3 flex flex-col">
-          <Panel title={tab === "pool" ? "Liquidity pool" : "Ecosystem portfolio"} className="flex-1" icon={tab === "pool" ? <Droplets className="w-4 h-4 text-primary" /> : <PieChart className="w-4 h-4 text-primary" />}
-            meta={tab === "pool" ? (busy ? "Loading" : pool.exists ? "AMM live" : online === "offline" ? "Offline" : "No AMM") : ecoBusy ? "Loading" : SHORT}>
-            <div className="mb-3"><Seg options={[{ id: "pool", label: "Liquidity pool" }, { id: "portfolio", label: "Ecosystem portfolio" }]} value={tab} onChange={(v) => setTab(v as any)} /></div>
+          <Panel title={tab === "pool" ? "Liquidity pool" : tab === "portfolio" ? "Ecosystem portfolio" : "My tokens"} className="flex-1" icon={tab === "pool" ? <Droplets className="w-4 h-4 text-primary" /> : <PieChart className="w-4 h-4 text-primary" />}
+            meta={tab === "pool" ? (busy ? "Loading" : pool.exists ? "AMM live" : online === "offline" ? "Offline" : "No AMM") : tab === "mine" ? `${tokens.filter((t) => t.extra).length} held` : ecoBusy ? "Loading" : SHORT}>
+            <div className="mb-3"><Seg options={[{ id: "pool", label: "Pool" }, { id: "portfolio", label: "Ecosystem" }, { id: "mine", label: "Wallet" }]} value={tab} onChange={(v) => setTab(v as any)} /></div>
             {tab === "pool" ? (<>
               <div className="grid grid-cols-2 lg:grid-cols-1 auto-rows-fr gap-2.5 flex-1">
                 {(() => { const tiles: [string, string, boolean][] = [
@@ -568,7 +571,22 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
                   return tiles.map(([k, v, g], i) => (<div key={k} className={`rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5 min-w-0 ${i === 4 ? "col-span-2 lg:col-span-1" : ""}`}><div className="text-[10px] tracking-[0.12em] uppercase font-bold text-zinc-500 truncate">{k}</div><div className={`text-sm font-extrabold mt-0.5 break-words ${g ? "red-gradient-text" : "text-white"}`} style={MONO}>{v}</div></div>)); })()}
               </div>
               {!pool.exists && <p className="text-xs text-zinc-500 mt-3 text-center">{online === "offline" ? "The node is offline, so live pool data can’t load." : `No ${tok.sym}/${NATIVE} AMM pool found on ${SHORT} yet.`}</p>}
-            </>) : (
+            </>) : tab === "mine" ? (
+              <div className="flex flex-col gap-2 flex-1 min-h-0">
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your tokens…" className={`${inputCls} !py-2 !text-xs`} />
+                <div className="flex flex-col gap-2 lg:max-h-[calc(100dvh-24rem)] overflow-y-auto pr-1">
+                  {(() => { const rows = tokens.map((t, i) => ({ t, i })).filter(({ t }) => t.extra && t.sym.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => (bals[b.t.sym] || 0) - (bals[a.t.sym] || 0));
+                    if (!wallet) return <p className="text-xs text-zinc-500 text-center py-6">Connect a wallet to see the tokens you hold.</p>;
+                    if (!rows.length) return <p className="text-xs text-zinc-500 text-center py-6">{CHAIN.isLuma ? "Other LUMA tokens appear in the Ecosystem tab." : q ? "No tokens match." : "No other tokens with a balance in this wallet."}</p>;
+                    return rows.map(({ t, i }) => (
+                      <button key={t.sym + t.issuer} onClick={() => { setTi(i); setTab("pool"); window.scrollTo({ top: 0, behavior: "smooth" }); }} className={`text-left rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:border-primary/50 ${i === ti ? "border-primary" : "border-white/[0.06]"}`} style={i === ti ? tint(0.12) : { background: "rgba(255,255,255,0.03)" }}>
+                        <div className="flex items-center gap-2.5 min-w-0"><div className="w-8 h-8 rounded-full grid place-items-center text-[11px] font-black text-white shrink-0" style={{ background: "var(--primary-gradient)" }}>{t.sym.slice(0, 2).toUpperCase()}</div>
+                          <div className="min-w-0"><div className="text-xs font-extrabold text-white truncate">{t.sym}</div><div className="text-[10px] text-zinc-500 truncate" style={MONO}>{t.issuer.slice(0, 6)}…{t.issuer.slice(-4)}</div></div></div>
+                        <div className="text-right shrink-0"><div className="text-sm font-bold text-white" style={MONO}>{fmt(bals[t.sym] ?? 0, 4)}</div><div className="text-[10px] text-primary font-bold">Trade →</div></div>
+                      </button>)); })()}
+                </div>
+              </div>
+            ) : (
               <div className="flex flex-col gap-2 flex-1 min-h-0 lg:max-h-[calc(100dvh-22rem)] overflow-y-auto pr-1">
                 <div className="rounded-xl border border-white/[0.06] px-3 py-2.5" style={tint(0.08)}>
                   <div className="text-[10px] tracking-[0.12em] uppercase font-bold text-zinc-500">Total value{wallet ? "" : " · connect a wallet"}</div>
@@ -579,7 +597,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
                   <div><div className="text-xs font-extrabold text-white">{NATIVE}</div><div className="text-[10px] text-zinc-500">native coin</div></div>
                   <div className="text-sm font-bold text-white" style={MONO}>{bt(NATIVE)}</div>
                 </div>
-                {tokens.map((t, i) => {
+                {tokens.map((t, i) => ({ t, i })).filter(({ t }) => !t.extra).map(({ t, i }) => {
                   const e = eco[t.sym]; const b = bals[t.sym] ?? 0; const has = haveLine[t.sym];
                   return (
                     <div key={t.sym + t.issuer} className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5">
@@ -615,7 +633,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
 
       {/* liquidity pools manager */}
       <Panel title="Liquidity pools" icon={<Droplets className="w-4 h-4 text-primary" />} meta={busy ? "Loading" : pool.exists ? "AMM live" : online === "online" ? "No pool yet" : "Node offline"}>
-        <div className="flex gap-2 flex-wrap mb-4">{tokens.map((t, i) => (
+        <div className="flex gap-2 flex-wrap mb-4">{tokens.map((t, i) => ({ t, i })).filter(({ t, i }) => !t.extra || i === ti).map(({ t, i }) => (
           <button key={t.sym + t.issuer} onClick={() => setTi(i)} style={i === ti ? tint(0.16) : undefined} className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${i === ti ? "text-white border-primary" : "text-zinc-400 border-white/10 hover:text-white"}`}>{t.sym}/{NATIVE}</button>))}</div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
           {[[`Pool ${tok.sym}`, pool.exists ? fmt(pool.a, 2) : "—"], [`Pool ${NATIVE}`, pool.exists ? fmt(pool.b, 2) : "—"], ["Trading fee", pool.fee != null ? `${pool.fee}%` : "—"], ["Pool price", ratio ? `1 ${tok.sym} = ${fmt(ratio, 6)} ${NATIVE}` : "—"],
