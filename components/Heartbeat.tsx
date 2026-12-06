@@ -177,7 +177,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
       </div>
 
       <div className="grid xl:grid-cols-[1.6fr_1fr] gap-6">
-        <div className="relative rounded-[2rem] overflow-hidden select-none" style={{ height: 'min(74vh, 640px)', minHeight: 440, background: `radial-gradient(circle at 50% 46%,rgba(${inBonus ? '255,170,40' : '200,20,50'},${0.12 + heatPct / 260}) 0%,transparent 55%),linear-gradient(#0a0508,#050205)`, border: `1px solid ${inBonus ? '#ffd24a' : GOLD + '44'}`, boxShadow: `0 0 ${20 + heatPct}px ${inBonus ? 'rgba(255,200,60,.35)' : `rgba(220,30,60,${0.12 + heatPct / 400})`}, inset 0 0 80px rgba(0,0,0,.7)` }}>
+        <div className="relative rounded-[2rem] overflow-hidden select-none xl:!h-auto xl:min-h-[640px]" style={{ height: 'min(74vh, 640px)', minHeight: 440, background: `radial-gradient(circle at 50% 46%,rgba(${inBonus ? '255,170,40' : '200,20,50'},${0.12 + heatPct / 260}) 0%,transparent 55%),linear-gradient(#0a0508,#050205)`, border: `1px solid ${inBonus ? '#ffd24a' : GOLD + '44'}`, boxShadow: `0 0 ${20 + heatPct}px ${inBonus ? 'rgba(255,200,60,.35)' : `rgba(220,30,60,${0.12 + heatPct / 400})`}, inset 0 0 80px rgba(0,0,0,.7)` }}>
           <div ref={mount} className="absolute inset-0" />
           {/* HUD */}
           <div className="absolute top-4 left-4 right-4 flex items-start justify-between pointer-events-none">
