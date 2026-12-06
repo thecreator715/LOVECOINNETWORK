@@ -2,7 +2,7 @@ import React from 'react';
 import { Network,
   LayoutDashboard, Coins, Heart, Flower2, LockKeyhole, Settings, ChevronLeft, ChevronRight,
   Activity, PawPrint, FileText, Info, Repeat, HeartHandshake, Twitter, MessageSquare, Link as LinkIcon,
-  Download, Wallet as WalletIcon, Droplets, Binary, Banknote, Gamepad2, Orbit,
+  Download, PieChart, Wallet as WalletIcon, Droplets, Binary, Banknote, Gamepad2, Orbit,
 } from 'lucide-react';
 import { AppView } from '../types';
 import { useNetwork } from '../services/network';
@@ -23,6 +23,7 @@ export const NAV_GROUPS: { title: string; items: Item[] }[] = [
     title: 'Overview',
     items: [
       { id: AppView.DASHBOARD, label: 'Dashboard', icon: LayoutDashboard },
+      { id: AppView.PORTFOLIO, label: 'Portfolio', icon: PieChart },
       { id: AppView.NETWORK, label: 'Network', icon: Network },
       { id: AppView.LUMA_NETWORK, label: 'Luma Network', icon: Orbit, badge: 'NEW' },
     ],

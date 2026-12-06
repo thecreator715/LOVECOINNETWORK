@@ -44,3 +44,14 @@ export async function paramsToR<T>(v: T): Promise<T> {
   }
   return v;
 }
+
+/** r… → L… (LUMA user-facing address, version byte 48). */
+export async function rToL(addr: string): Promise<string | null> {
+  if (!/^r[1-9A-Za-z]{24,34}$/.test(addr)) return null;
+  const raw = b58decode(addr); if (!raw || raw[0] !== 0) return null;
+  const ck = await check(raw.slice(0, 21));
+  if (ck.some((v, i) => v !== raw[21 + i])) return null;
+  const body = new Uint8Array(21); body[0] = 48; body.set(raw.slice(1, 21), 1);
+  const full = new Uint8Array(25); full.set(body); full.set(await check(body), 21);
+  return b58encode(full);
+}

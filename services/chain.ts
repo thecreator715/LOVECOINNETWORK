@@ -41,3 +41,9 @@ export const CHAIN = {
   /** Storage key for the cached LOVE balance, separate per chain. */
   balanceKey: isLuma ? 'love_global_balance_v2_luma' : 'love_global_balance_v2',
 };
+
+/** Node lists / LOVE issuers for both chains (used by the cross-chain Portfolio). */
+export const CHAIN_INFO = {
+  XRPL: { nodes: XRPL_NODE_LIST, loveIssuer: 'rDpdyF9LtYpwRdHZs8sghaPscE8rH9sgfs', native: 'XRP', explorer: 'https://xrpscan.com/account/' },
+  LUMA: { nodes: LUMA_NODES, loveIssuer: 'rf4D8RCwu3GsMtguZdM4xEE87Kwg2mFNV', native: 'LUMA', explorer: 'https://lumanetwork.org/account/' },
+} as const;

@@ -1,5 +1,6 @@
 export enum AppView {
   DASHBOARD = 'dashboard',
+  PORTFOLIO = 'portfolio',
   LUMA_NETWORK = 'luma_network',
   NETWORK = 'network',
   JOY_AI = 'joy_ai',

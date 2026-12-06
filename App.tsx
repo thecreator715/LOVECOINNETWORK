@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
+import Portfolio from './components/Portfolio';
 import JoyAI from './components/JoyAI';
 import Staking from './components/Staking';
 import NFTs from './components/NFTs';
@@ -202,6 +203,7 @@ const App: React.FC = () => {
   const renderViewInner = () => {
     switch (currentView) {
       case AppView.DASHBOARD: return <Dashboard onNavigate={handleNavigate} onUpdateBalance={syncBalance} onSwap={(sym) => { setSelectedSwapAsset(sym); handleNavigate(AppView.TRADE_SWAP); }} />;
+      case AppView.PORTFOLIO: return <Portfolio onNavigate={handleNavigate} />;
       case AppView.NETWORK: return <NetworkPage />;
       case AppView.LUMA_NETWORK: return <LumaNetwork onNavigate={handleNavigate} />;
       case AppView.STAKING: return <Staking externalBalance={loveBalance} onUpdateBalance={syncBalance} />;
