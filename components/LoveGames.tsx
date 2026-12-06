@@ -45,12 +45,7 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
   onUpdateBalance, 
   currentTheme 
 }) => {
-  const [activeTab, setActiveTab] = useState<'heartbeat' | 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot'>((() => {
-    // Read from localStorage to persist previous tab
-    const saved = localStorage.getItem('love_active_game_tab');
-    if (saved === 'heartbeat' || saved === 'blackjack' || saved === 'plinko' || saved === 'astroid' || saved === 'scratchers' || saved === 'jackpot') return saved;
-    return defaultTab;
-  })());
+  const [activeTab, setActiveTab] = useState<'heartbeat' | 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot'>(defaultTab as any);
 
   const handleTabChange = (tab: 'heartbeat' | 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot') => {
     setActiveTab(tab);

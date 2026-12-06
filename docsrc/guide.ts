@@ -45,8 +45,8 @@ export const GUIDE: DocDef = {
     { kicker: 'Part 3 · Earn and Play', title: 'LOVE Games: Heartbeat', toc: true, blocks: [
       { t: 'lead', x: 'Heartbeat is the first game in the arcade. Tap the 3D heart as fast as you can for 15 seconds. Every tap earns 0.01 LOVE.' },
       { t: 'cards', x: [['Heat', 'Each tap fills a heat bar. The heart beats faster and glows brighter as it fills.'], ['Bonus rounds', 'A full bar ignites a 3 second bonus round: Frenzy x10, Wildfire x50 or Dragonfire x100 per tap.'], ['Feel', 'Haptic buzz on supported phones, a war-drum thump per tap, horns on ignition and a fanfare at the end.'], ['Practice mode', 'Without a wallet or live service the game still plays, but pays nothing.']] },
-      { t: 'table', h: ['Limit', 'Value'], r: [['Round length', '15 seconds'], ['Per tap', '0.01 LOVE'], ['Per round cap', '60 LOVE'], ['Per wallet per day', '300 LOVE'], ['Rest between rounds', '90 seconds']] },
-      { t: 'p', x: 'Rounds are started and checked by the game service, not the browser. The service times the round, bounds the tap count and bonus taps, and pays on-chain from the prize pool.' },
+      { t: 'table', h: ['Limit', 'Value'], r: [['Round length', '15 seconds'], ['Per tap', '0.01 LOVE'], ['Per round cap', '60 LOVE'], ['Prize cap per wallet per day', '600 LOVE'], ['Free rounds', '35 every 24 hours'], ['Round after the free ones', '5 LOVE, paid to the game wallet'], ['Rest between rounds', '8 seconds']] },
+      { t: 'p', x: 'Rounds are started and checked by the game service, not the browser. The service times the round, bounds the tap count and bonus taps, and pays on-chain from the prize pool. Pick a name on the leaderboard and your best rounds appear in the All time and Today boards.' },
     ] },
     { kicker: 'Part 3 · Earn and Play', title: 'LOVE Games: the arcade', toc: true, blocks: [
       { t: 'table', h: ['Game', 'What it is'], r: [['Blackjack', 'Classic table against the dealer.'], ['Plinko', 'Drop a ball through pegs into multiplier slots.'], ['Astroid', 'A heart-themed arcade bet game.'], ['Scratchers', 'Instant scratch cards.'], ['Slots', 'The jackpot machine.']] },

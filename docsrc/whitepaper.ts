@@ -41,7 +41,7 @@ export const WHITEPAPER: DocDef = {
     ] },
     { kicker: '08b', title: 'Heartbeat and the prize pool', blocks: [
       { t: 'p', x: 'Heartbeat pays 0.01 LOVE per tap over a 15 second round, with bonus rounds of x10, x50 and x100. Payouts come from a funded prize pool and are bounded to protect it.' },
-      { t: 'table', h: ['Control', 'Value'], r: [['Per round cap', '60 LOVE'], ['Per wallet per day', '300 LOVE'], ['Cooldown', '90 seconds'], ['Round timing', 'Checked by the game service']] },
+      { t: 'table', h: ['Control', 'Value'], r: [['Per round cap', '60 LOVE'], ['Prize cap per wallet per day', '600 LOVE'], ['Free rounds', '35 every 24 hours, then 5 LOVE per round'], ['Cooldown', '8 seconds'], ['Round timing', 'Checked by the game service']] },
     ] },
     { kicker: '09', title: 'LUMA and the bridge', toc: true, blocks: [
       { t: 'kv', x: [['Native token', 'LUMA, genesis supply 10,000,000,000'], ['Protocol', 'XRPL (rippled fork), network ID 4242'], ['Account reserve', '1 LUMA'], ['Bridge fee', 'Flat 1%'], ['Genesis wallet', 'LKGEx5eoXpEEofnHpbgyXaMY6oZGBx2wbz']] },

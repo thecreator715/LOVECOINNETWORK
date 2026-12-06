@@ -292,16 +292,47 @@ async function bondRefund(env, chain, address, serial, payHash) {
 
 
 // ---------- Heartbeat (15s tap game) ----------
-const HB = { TAP: 0.01, MAXTAPS: 180, CAP_ROUND: 60, CAP_DAY: 300, COOLDOWN: 90000, MIN_MS: 14000, MAX_MS: 60000 };
+const HB = { TAP: 0.01, MAXTAPS: 180, CAP_ROUND: 60, CAP_DAY: 600, COOLDOWN: 8000, MIN_MS: 14000, MAX_MS: 60000, FREE: 35, FEE: 5, WINDOW: 86400000 };
 const today = () => new Date().toISOString().slice(0, 10);
-async function heartStart(env, chain, address) {
+const cleanName = v => String(v || '').replace(/[^A-Za-z0-9 _.\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+async function heartPlays(env, chain, address) {
+  let p = await J2(env, `hp:${chain}:${address}`); if (!p || Date.now() - p.start >= HB.WINDOW) p = { start: Date.now(), n: 0 };
+  return p;
+}
+async function verifyFee(chain, hash, address) {
+  const { tx, meta } = await getTx(chain, hash);
+  if (tx.TransactionType !== 'Payment') throw new Error('Not a payment transaction.');
+  if ((await toR(tx.Account)) !== address) throw new Error('Payment was not sent by this wallet.');
+  if ((await toR(tx.Destination)) !== payer(chain)) throw new Error('Payment did not go to the fee wallet.');
+  const d = meta?.delivered_amount ?? tx.Amount;
+  if (!d || typeof d !== 'object') throw new Error('Payment was not LOVE.');
+  if (!(['LOVE', hexCur('LOVE')].includes(String(d.currency).toUpperCase())) || (await toR(d.issuer)) !== CH[chain].love) throw new Error('Payment was not the real LOVE token.');
+  const memo = (tx.Memos || []).map(m => unhexStr(m.Memo?.MemoData)).join('|');
+  if (!memo.includes('HEARTBEAT_PLAY')) throw new Error('Payment memo does not match a Heartbeat play.');
+  if (!(parseFloat(d.value) >= HB.FEE)) throw new Error(`Play fee is ${HB.FEE} LOVE.`);
+}
+async function heartName(env, chain, address, name) {
+  const n = cleanName(name); if (n.length < 3) return { status: 400, error: 'Names need 3 to 16 letters, numbers, spaces, dots, dashes or underscores.' };
+  await env.CLAIMS.put(`hn:${chain}:${address}`, n); return { status: 200, ok: true, name: n };
+}
+async function heartStart(env, chain, address, payHash, name) {
+  if (name) await heartName(env, chain, address, name).catch(() => {});
   const last = await getN(env, `hl:${chain}:${address}`);
   if (last && Date.now() - last < HB.COOLDOWN) return { status: 429, error: 'The heart is resting. Wait a moment before the next round.', nextAt: last + HB.COOLDOWN };
   const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0;
-  if (used >= HB.CAP_DAY) return { status: 429, error: 'Daily Heartbeat limit reached. Come back tomorrow.' };
+  if (used >= HB.CAP_DAY) return { status: 429, error: 'Daily Heartbeat prize limit reached. Come back tomorrow.' };
+  const pl = await heartPlays(env, chain, address); let paid = false;
+  if (pl.n >= HB.FREE) {
+    if (!payHash) return { status: 402, error: `You have used your ${HB.FREE} free rounds. A round now costs ${HB.FEE} LOVE.`, needFee: true, fee: HB.FEE, resetAt: pl.start + HB.WINDOW };
+    if (await env.CLAIMS.get(`hbpay:${chain}:${payHash}`)) return { status: 400, error: 'That payment was already used.' };
+    try { await verifyFee(chain, payHash, address); } catch (e) { return { status: 400, error: String(e.message || e).slice(0, 160) }; }
+    await env.CLAIMS.put(`hbpay:${chain}:${payHash}`, address, { expirationTtl: 90 * 86400 }); paid = true;
+    const ft = (await J2(env, `hbf:${chain}`)) || { count: 0, amount: 0 }; ft.count++; ft.amount += HB.FEE; await env.CLAIMS.put(`hbf:${chain}`, JSON.stringify(ft));
+  }
+  pl.n++; await env.CLAIMS.put(`hp:${chain}:${address}`, JSON.stringify(pl), { expirationTtl: 90000 });
   const id = hex(crypto.getRandomValues(new Uint8Array(8)));
   await env.CLAIMS.put(`hs:${chain}:${address}`, JSON.stringify({ id, ts: Date.now() }), { expirationTtl: 300 });
-  return { status: 200, ok: true, id, startedAt: Date.now(), usedToday: used, dailyCap: HB.CAP_DAY };
+  return { status: 200, ok: true, id, paid, startedAt: Date.now(), usedToday: used, dailyCap: HB.CAP_DAY, freeLeft: Math.max(0, HB.FREE - pl.n), resetAt: pl.start + HB.WINDOW };
 }
 async function heartClaim(env, chain, address, b) {
   const s = await J2(env, `hs:${chain}:${address}`); if (!s || s.id !== b.id) return { status: 400, error: 'Round not found. Start a new round.' };
@@ -311,17 +342,23 @@ async function heartClaim(env, chain, address, b) {
   if (taps > HB.MAXTAPS || b10 + b50 + b100 > taps) return { status: 400, error: 'Tap count rejected.' };
   const base = taps - b10 - b50 - b100; let amount = (base + b10 * 10 + b50 * 50 + b100 * 100) * HB.TAP; amount = Math.min(+amount.toFixed(2), HB.CAP_ROUND);
   const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0; amount = Math.min(amount, +(HB.CAP_DAY - used).toFixed(2));
-  if (amount < 0.01) return { status: 200, ok: true, amount: 0, taps };
+  await env.CLAIMS.put(`hl:${chain}:${address}`, String(Date.now()), { expirationTtl: 3600 });
+  const record = async hash => {
+    const entry = { a: address, taps, amount, ts: Date.now() };
+    const bk = `hb:${chain}:${today()}`; let bd = (await J2(env, bk)) || []; bd.push(entry); bd.sort((x, y) => y.amount - x.amount); await env.CLAIMS.put(bk, JSON.stringify(bd.slice(0, 20)), { expirationTtl: 3 * 86400 });
+    const ak = `hba:${chain}`; let ad = (await J2(env, ak)) || []; ad.push(entry); ad.sort((x, y) => y.amount - x.amount || y.taps - x.taps);
+    const seen = new Set(); ad = ad.filter(e => !seen.has(e.a) && seen.add(e.a)).slice(0, 25); await env.CLAIMS.put(ak, JSON.stringify(ad));
+    const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += amount; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
+  };
+  if (amount < 0.01) { await record(); return { status: 200, ok: true, amount: 0, taps }; }
   const mine = await lines(chain, payer(chain)).catch(() => []); const r = findLine(mine, CH[chain].love, ['LOVE']);
   if (!r || Math.abs(parseFloat(r.balance)) < amount) return { status: 503, error: 'The Heartbeat prize pool is empty right now.' };
-  await env.CLAIMS.put(`hl:${chain}:${address}`, String(Date.now()), { expirationTtl: 3600 }); await env.CLAIMS.put(dk, String(used + amount), { expirationTtl: 90000 });
+  await env.CLAIMS.put(dk, String(used + amount), { expirationTtl: 90000 });
   try {
     const hash = await pay(env, chain, address, amount, hexCur('LOVE'), CH[chain].love, 'heartbeat', `HB_${taps}_${b10}_${b50}_${b100}`);
-    await logActivity(env, chain, 'heartbeat', 'LOVE', address, amount, hash);
-    const bk = `hb:${chain}:${today()}`; let bd = (await J2(env, bk)) || []; bd.push({ a: address, taps, amount, ts: Date.now() }); bd.sort((x, y) => y.amount - x.amount); bd = bd.slice(0, 20); await env.CLAIMS.put(bk, JSON.stringify(bd), { expirationTtl: 3 * 86400 });
-    const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += amount; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
+    await logActivity(env, chain, 'heartbeat', 'LOVE', address, amount, hash); await record(hash);
     return { status: 200, ok: true, hash, amount, taps };
-  } catch (e) { await env.CLAIMS.delete(`hl:${chain}:${address}`); await env.CLAIMS.put(dk, String(used)); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
+  } catch (e) { await env.CLAIMS.put(dk, String(used)); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
 }
 
 // ---------- router ----------
@@ -366,9 +403,13 @@ async function handle(req, env, url) {
       return J({ ok: true, bonds: out });
     }
     if (p === '/lc/heart/board') {
-      const chain = chainOf(q.get('chain')); const bd = (await J2(env, `hb:${chain}:${today()}`)) || []; const t = (await J2(env, `hbt:${chain}`)) || { rounds: 0, taps: 0, paid: 0, best: 0 };
-      const me = q.get('address') ? await toR(q.get('address')) : null; const used = me ? parseFloat(await env.CLAIMS.get(`hd:${chain}:${me}:${today()}`) || '0') || 0 : 0; const last = me ? await getN(env, `hl:${chain}:${me}`) : 0;
-      return J({ ok: true, board: bd.slice(0, 10), totals: t, usedToday: used, dailyCap: HB.CAP_DAY, nextAt: last ? last + HB.COOLDOWN : 0, tap: HB.TAP });
+      const chain = chainOf(q.get('chain')); const nm = async e => ({ ...e, name: (await env.CLAIMS.get(`hn:${chain}:${e.a}`)) || '' });
+      const bd = await Promise.all(((await J2(env, `hb:${chain}:${today()}`)) || []).slice(0, 10).map(nm)); const all = await Promise.all(((await J2(env, `hba:${chain}`)) || []).slice(0, 20).map(nm));
+      const t = (await J2(env, `hbt:${chain}`)) || { rounds: 0, taps: 0, paid: 0, best: 0 };
+      const me = q.get('address') ? await toR(q.get('address')) : null; let mine = null;
+      if (me) { const pl = await heartPlays(env, chain, me); const used = parseFloat(await env.CLAIMS.get(`hd:${chain}:${me}:${today()}`) || '0') || 0; const last = await getN(env, `hl:${chain}:${me}`);
+        mine = { name: (await env.CLAIMS.get(`hn:${chain}:${me}`)) || '', playsUsed: pl.n, freeLeft: Math.max(0, HB.FREE - pl.n), resetAt: pl.start + HB.WINDOW, usedToday: used, nextAt: last ? last + HB.COOLDOWN : 0 }; }
+      return J({ ok: true, board: bd, allTime: all, totals: t, me: mine, dailyCap: HB.CAP_DAY, free: HB.FREE, fee: HB.FEE, tap: HB.TAP, feeWallet: payer(chain) });
     }
     if (p === '/lc/activity') {
       const chain = chainOf(q.get('chain')); const l = await env.CLAIMS.list({ prefix: `act:${chain}:`, limit: 100 }); const out = [];
@@ -390,7 +431,8 @@ async function handle(req, env, url) {
     if (p === '/lc/bond/register') { const r = await bondRegister(env, chain, address, String(b.serial || ''), String(b.payHash || '')); return J(r, r.status); }
     if (p === '/lc/bond/redeem') { const r = await bondRedeem(env, chain, address, String(b.nftId || ''), String(b.burnHash || '')); return J(r, r.status); }
     if (p === '/lc/bond/refund') { const r = await bondRefund(env, chain, address, String(b.serial || ''), String(b.payHash || '')); return J(r, r.status); }
-    if (p === '/lc/heart/start') { const r = await heartStart(env, chain, address); return J(r, r.status); }
+    if (p === '/lc/heart/start') { const r = await heartStart(env, chain, address, String(b.payHash || ''), b.name); return J(r, r.status); }
+    if (p === '/lc/heart/name') { const r = await heartName(env, chain, address, b.name); return J(r, r.status); }
     if (p === '/lc/heart/claim') { const r = await heartClaim(env, chain, address, b); return J(r, r.status); }
     if (p === '/lc/auto') {
       const reg = { faucet: !!b.faucet, vaults: (Array.isArray(b.vaults) ? b.vaults : []).map(x => String(x).toUpperCase()).filter(x => REW[chain][x]) };

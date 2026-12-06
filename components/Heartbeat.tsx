@@ -6,12 +6,15 @@ import { CHAIN } from '../services/chain';
 import { useNetwork } from '../services/network';
 import { FAUCET_URL } from '../services/faucet';
 import { heartShape, pump } from './Heart3D';
+import { executeWithXrplFailover } from '../services/xrplClient';
+import { LOVE_HEX, hexStr, reserveWallet } from '../services/bonds';
 
 const SERIF = "'Cinzel','Trajan Pro','Palatino Linotype','Book Antiqua',Georgia,serif";
 const GOLD = '#e8c26a';
 const ROUND_MS = 15000, BONUS_MS = 3000, TAP = 0.01;
 interface Props { onUpdateBalance?: (n: number) => void; currentTheme?: string }
-interface Board { board: { a: string; taps: number; amount: number; ts: number }[]; totals: { rounds: number; taps: number; paid: number; best: number }; usedToday: number; dailyCap: number; nextAt: number; }
+type Entry = { a: string; taps: number; amount: number; ts: number; name?: string };
+interface Board { board: Entry[]; allTime: Entry[]; totals: { rounds: number; taps: number; paid: number; best: number }; me: { name: string; playsUsed: number; freeLeft: number; resetAt: number; usedToday: number; nextAt: number } | null; dailyCap: number; free: number; fee: number; feeWallet: string; }
 interface Result { taps: number; b10: number; b50: number; b100: number; base: number; bonus: number; total: number; bonuses: number[]; practice: boolean; hash?: string; paid?: number; err?: string; }
 interface Float { id: number; x: number; y: number; t: string; big: boolean }
 
@@ -32,6 +35,9 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
   const [floats, setFloats] = useState<Float[]>([]);
   const [best, setBest] = useState(() => parseInt(localStorage.getItem('hb_best') || '0') || 0);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<'today' | 'all'>('all');
+  const [name, setName] = useState(() => localStorage.getItem('hb_name') || '');
+  const [nameMsg, setNameMsg] = useState('');
   const [err, setErr] = useState('');
   const live = !!FAUCET_URL && !!wallet;
   const S = useRef({ phase: 'idle' as string, taps: 0, heat: 0, kick: 0, bonusUntil: 0, mult: 1, b: { 1: 0, 10: 0, 50: 0, 100: 0 } as Record<number, number>, bonuses: [] as number[], start: 0, id: '', muted, lastBeat: 0, earned: 0 });
@@ -62,7 +68,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.2;
     const cv = renderer.domElement; cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer'; host.appendChild(cv);
     const scene = new THREE.Scene(); const cam = new THREE.PerspectiveCamera(34, 1, 0.1, 60); cam.position.set(0, 0.1, 6.2);
-    const geo = new THREE.ExtrudeGeometry(heartShape(), { depth: 0.7, bevelEnabled: true, bevelThickness: 0.4, bevelSize: 0.3, bevelSegments: 14, curveSegments: 80 }); geo.center(); geo.computeVertexNormals();
+    const geo = new THREE.ExtrudeGeometry(heartShape(), { depth: 0.7, bevelEnabled: true, bevelThickness: 0.4, bevelSize: 0.3, bevelSegments: 14, curveSegments: 80 }); geo.center(); geo.computeVertexNormals(); geo.computeBoundingBox(); const bb = geo.boundingBox!; const HW = (bb.max.x - bb.min.x) / 2, HH = (bb.max.y - bb.min.y) / 2;
     const mat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color('#9d0820'), roughness: 0.22, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.08, emissive: new THREE.Color('#ff1c3a'), emissiveIntensity: 0.2, sheen: 1, sheenColor: new THREE.Color('#ff8a8a') });
     const heart = new THREE.Mesh(geo, mat); heart.scale.setScalar(1.55); scene.add(heart);
     const rim = new THREE.PointLight('#e8c26a', 40, 20); rim.position.set(-3.2, 2.6, 3.4); scene.add(rim);
@@ -73,7 +79,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const pm = new THREE.PointsMaterial({ color: '#ffb347', size: 0.045, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }); const pts = new THREE.Points(pg, pm); scene.add(pts);
     const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
-    const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.position.z = w / h < 0.9 ? 13 : 6.2; };
+    const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); const t = Math.tan((34 * Math.PI) / 360); const zw = (HW * 1.55 * 1.35) / (t * (w / h)), zh = (HH * 1.55 * 1.5) / t; cam.position.z = Math.max(6.2, zw, zh) + 0.7; };
     resize(); const ro = new ResizeObserver(resize); ro.observe(host);
     let raf = 0, t0 = performance.now(), pointerShake = 0, lastHud = 0;
     const onDown = (e: PointerEvent) => {
@@ -115,9 +121,29 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
     }
   }, [wallet, best]);
 
+  const saveName = async () => {
+    const n = name.replace(/[^A-Za-z0-9 _.\-]/g, '').trim().slice(0, 16); setName(n);
+    if (n.length < 3) { setNameMsg('Use 3 to 16 letters or numbers.'); return; }
+    localStorage.setItem('hb_name', n);
+    if (wallet && FAUCET_URL) { const j = await post('/lc/heart/name', { address: wallet.address, name: n }); setNameMsg(j.ok ? 'Name saved.' : (j.error || 'Could not save.')); loadBoard(); } else setNameMsg('Saved on this device. Connect a wallet to appear on the board.');
+  };
+  const payFee = async (): Promise<string> => {
+    const dest = board?.feeWallet || await reserveWallet(); if (!dest) throw new Error('Fee wallet unavailable.');
+    const tx: any = { TransactionType: 'Payment', Account: wallet!.address, Destination: dest, Amount: { currency: LOVE_HEX, issuer: CHAIN.loveIssuer, value: String(board?.fee ?? 5) }, Memos: [{ Memo: { MemoType: hexStr('app'), MemoData: hexStr('HEARTBEAT_PLAY') } }] };
+    return executeWithXrplFailover(async (client: any) => { const r: any = await client.submitAndWait(wallet!.sign(await client.autofill(tx)).tx_blob); const c = r?.result?.meta?.TransactionResult; if (c !== 'tesSUCCESS') throw new Error(c || 'Payment rejected'); return r.result.hash as string; });
+  };
   const begin = async () => {
     setErr(''); setRes(null); ac(); const st = S.current; let id = '';
-    if (FAUCET_URL && wallet) { setBusy(true); const j = await post('/lc/heart/start', { address: wallet.address }); setBusy(false); if (j.ok) id = j.id; else { setErr(j.error || 'Could not start a paid round.'); if (/rest|limit|Daily/i.test(j.error || '')) { loadBoard(); return; } } }
+    if (FAUCET_URL && wallet) {
+      setBusy(true);
+      try {
+        let payHash = '';
+        if (board?.me && board.me.freeLeft <= 0) payHash = await payFee();
+        const j = await post('/lc/heart/start', { address: wallet.address, name: name || undefined, payHash: payHash || undefined });
+        if (j.ok) id = j.id; else { setErr(j.error || 'Could not start a paid round.'); loadBoard(); setBusy(false); return; }
+      } catch (e: any) { setErr(String(e?.message || e).slice(0, 140)); setBusy(false); return; }
+      setBusy(false); loadBoard();
+    }
     Object.assign(st, { phase: 'count', taps: 0, heat: 0, kick: 0, bonusUntil: 0, mult: 1, b: { 1: 0, 10: 0, 50: 0, 100: 0 }, bonuses: [], id, earned: 0 }); setPhase('count');
     for (let n = 3; n >= 1; n--) { setCount(n); tone(n === 1 ? 880 : 660, n === 1 ? 880 : 660, 0.15, 0.2, 'square'); buzz(25); await new Promise(r => setTimeout(r, 800)); }
     setCount(0); st.start = performance.now(); st.phase = 'play'; setPhase('play'); horn(); buzz([50, 30, 50]);
@@ -126,7 +152,8 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
   const heatPct = hud.heat; const inBonus = hud.mult > 1;
   const tierName = hud.mult >= 100 ? 'DRAGONFIRE ×100' : hud.mult >= 50 ? 'WILDFIRE ×50' : hud.mult >= 10 ? 'FRENZY ×10' : '';
   const fmtAddr = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-  const cd = board?.nextAt && board.nextAt > Date.now() ? Math.ceil((board.nextAt - Date.now()) / 1000) : 0;
+  const me = board?.me || null; const cd = me?.nextAt && me.nextAt > Date.now() ? Math.ceil((me.nextAt - Date.now()) / 1000) : 0; const needFee = !!me && me.freeLeft <= 0; const fee = board?.fee ?? 5;
+  const untilReset = me && me.resetAt > Date.now() ? Math.max(1, Math.ceil((me.resetAt - Date.now()) / 3600000)) : 0;
 
   return (
     <div className="space-y-6" style={{ fontFamily: 'inherit' }}>
@@ -167,8 +194,8 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
                 <div className="mt-3 text-xs font-semibold">{busy ? <span className="text-zinc-400 inline-flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" /> Sending your LOVE…</span> : res.practice ? <span className="text-amber-300">Practice round. Connect a wallet and the live service to earn LOVE.</span> : res.err ? <span className="text-red-300">{res.err}</span> : res.hash ? <span className="text-emerald-300">{(res.paid ?? 0).toFixed(2)} LOVE paid to your wallet. <a className="underline" href={`${cfg.explorer}/tx/${res.hash}`} target="_blank" rel="noreferrer">View tx <ExternalLink size={10} className="inline" /></a></span> : null}</div>
               </div>}
               {err && <div className="mb-3 text-xs font-bold text-red-300">{err}</div>}
-              <button onClick={begin} disabled={busy || cd > 0} className="h-14 px-10 rounded-2xl text-sm font-black tracking-[0.25em] uppercase text-white cursor-pointer disabled:opacity-50" style={{ background: 'linear-gradient(135deg,#b3122e,#e8344f 55%,#e8c26a)', boxShadow: '0 12px 40px -8px rgba(220,30,60,.7)', fontFamily: SERIF }}>{busy ? 'Preparing…' : cd > 0 ? `Heart resting ${cd}s` : phase === 'done' ? 'Awaken again' : 'Awaken the heart'}</button>
-              <div className="mt-3 text-[11px] text-zinc-500 font-semibold">{live ? `Paid rounds on ${cfg.name}` : 'Practice mode · connect a wallet in the Wallet tab to earn'}</div>
+              <button onClick={begin} disabled={busy || cd > 0} className="h-14 px-10 rounded-2xl text-sm font-black tracking-[0.25em] uppercase text-white cursor-pointer disabled:opacity-50" style={{ background: 'linear-gradient(135deg,#b3122e,#e8344f 55%,#e8c26a)', boxShadow: '0 12px 40px -8px rgba(220,30,60,.7)', fontFamily: SERIF }}>{busy ? 'Preparing…' : cd > 0 ? `Heart resting ${cd}s` : needFee ? `Play for ${fee} LOVE` : phase === 'done' ? 'Awaken again' : 'Awaken the heart'}</button>
+              <div className="mt-3 text-[11px] text-zinc-500 font-semibold">{live ? (me ? (needFee ? `Free rounds used. Next free round in about ${untilReset}h, or play now for ${fee} LOVE.` : `${me.freeLeft} of ${board?.free ?? 35} free rounds left today · ${cfg.name}`) : `Paid rounds on ${cfg.name}`) : 'Practice mode · connect a wallet in the Wallet tab to earn'}</div>
             </div>)}
           <button onClick={() => setMuted(m => !m)} className="absolute top-[4.2rem] right-4 w-9 h-9 rounded-full flex items-center justify-center cursor-pointer text-zinc-300" style={{ background: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.12)' }}>{muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</button>
         </div>
@@ -176,11 +203,14 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
         <div className="space-y-5">
           <div className="rounded-3xl p-6 space-y-3" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
             <div className="flex items-center gap-2 text-white font-black" style={{ fontFamily: SERIF }}><Swords size={16} style={{ color: GOLD }} /> Your campaign</div>
-            {[['Best tap count', best], ['Earned today', board ? `${board.usedToday.toFixed(2)} / ${board.dailyCap}` : '-'], ['Per tap', `${TAP} LOVE`], ['Next round', cd > 0 ? `${cd}s` : 'Ready']].map(([k, v]) => <div key={String(k)} className="flex justify-between text-sm border-b border-white/5 pb-2 last:border-0"><span className="text-zinc-400">{k}</span><span className="font-black text-white num">{v}</span></div>)}
+            <div className="flex gap-2"><input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && saveName()} maxLength={16} placeholder="Your name on the board" className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-black/40 border border-white/10 text-white text-sm" /><button onClick={saveName} className="h-10 px-4 rounded-xl text-xs font-black cursor-pointer text-black" style={{ background: GOLD }}>Save</button></div>
+            {nameMsg && <div className="text-[11px] text-zinc-400">{nameMsg}</div>}
+            {[['Free rounds left', me ? `${me.freeLeft} / ${board?.free ?? 35}` : '-'], ['Best tap count', best], ['Prize earned today', me && board ? `${me.usedToday.toFixed(2)} / ${board.dailyCap}` : '-'], ['Per tap', `${TAP} LOVE`], ['Round after free', `${fee} LOVE`]].map(([k, v]) => <div key={String(k)} className="flex justify-between text-sm border-b border-white/5 pb-2 last:border-0"><span className="text-zinc-400">{k}</span><span className="font-black text-white num">{v}</span></div>)}
           </div>
           <div className="rounded-3xl p-6" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
-            <div className="flex items-center justify-between mb-3"><div className="flex items-center gap-2 text-white font-black" style={{ fontFamily: SERIF }}><Trophy size={16} style={{ color: GOLD }} /> Today's champions</div><button onClick={loadBoard} className="text-zinc-500 hover:text-white cursor-pointer"><RefreshCw size={13} /></button></div>
-            {!board || board.board.length === 0 ? <div className="text-sm text-zinc-500 py-5 text-center">No rounds yet today. Be the first.</div> : board.board.map((b, i) => <div key={b.ts + b.a} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0 text-sm"><div className="flex items-center gap-3"><span className="w-6 text-center font-black" style={{ color: i < 3 ? GOLD : '#71717a' }}>{i + 1}</span><span className="num text-zinc-300">{fmtAddr(b.a)}</span></div><div className="text-right"><div className="font-black text-white num">{b.amount.toFixed(2)}</div><div className="text-[10px] text-zinc-500">{b.taps} taps</div></div></div>)}
+            <div className="flex items-center justify-between mb-3"><div className="flex items-center gap-2 text-white font-black" style={{ fontFamily: SERIF }}><Trophy size={16} style={{ color: GOLD }} /> Leaderboard</div><button onClick={loadBoard} className="text-zinc-500 hover:text-white cursor-pointer"><RefreshCw size={13} /></button></div>
+            <div className="flex gap-1 mb-3 p-1 rounded-xl bg-black/30">{([['all', 'All time'], ['today', 'Today']] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className="flex-1 h-8 rounded-lg text-[11px] font-black uppercase tracking-widest cursor-pointer" style={tab === k ? { background: GOLD, color: '#000' } : { color: '#a1a1aa' }}>{l}</button>)}</div>
+            {(() => { const rows = (tab === 'all' ? board?.allTime : board?.board) || []; return rows.length === 0 ? <div className="text-sm text-zinc-500 py-5 text-center">No rounds yet. Be the first.</div> : rows.slice(0, 10).map((b, i) => <div key={b.ts + b.a} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0 text-sm"><div className="flex items-center gap-3 min-w-0"><span className="w-6 text-center font-black shrink-0" style={{ color: i < 3 ? GOLD : '#71717a' }}>{i + 1}</span><span className="truncate text-zinc-200 font-bold">{b.name || fmtAddr(b.a)}</span></div><div className="text-right shrink-0"><div className="font-black text-white num">{b.amount.toFixed(2)}</div><div className="text-[10px] text-zinc-500">{b.taps} taps</div></div></div>); })()}
           </div>
           <div className="rounded-3xl p-6" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${GOLD}22` }}>
             <div className="flex items-center gap-2 text-white font-black mb-3" style={{ fontFamily: SERIF }}><Flame size={16} style={{ color: GOLD }} /> Bonus rounds</div>
@@ -189,7 +219,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
           </div>
         </div>
       </div>
-      <div className="rounded-2xl px-5 py-3.5 text-xs text-zinc-500 flex items-start gap-2" style={{ background: 'rgba(255,255,255,.025)', border: '1px solid rgba(255,255,255,.06)' }}><ShieldCheck size={14} className="shrink-0 mt-0.5 text-zinc-400" /> Rounds are timed by the game service. Payouts are capped at {board?.dailyCap ?? 300} LOVE per wallet per day and 60 LOVE per round, with a short rest between rounds, and are paid on-chain from the prize pool. Practice rounds pay nothing.</div>
+      <div className="rounded-2xl px-5 py-3.5 text-xs text-zinc-500 flex items-start gap-2" style={{ background: 'rgba(255,255,255,.025)', border: '1px solid rgba(255,255,255,.06)' }}><ShieldCheck size={14} className="shrink-0 mt-0.5 text-zinc-400" /> Rounds are timed by the game service. You get {board?.free ?? 35} free rounds every 24 hours, then each round costs {fee} LOVE, paid to the game wallet. Prizes are capped at 60 LOVE per round and {board?.dailyCap ?? 600} LOVE per wallet per day, with a short rest between rounds, and are paid automatically on-chain after each round from the prize pool. Practice rounds pay nothing.</div>
       <style>{`@keyframes hbfloat{from{transform:translateY(0) scale(1);opacity:1}to{transform:translateY(-70px) scale(1.25);opacity:0}}@keyframes hbpop{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:scale(1)}}`}</style>
     </div>
   );

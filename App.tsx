@@ -251,7 +251,8 @@ const App: React.FC = () => {
       case AppView.BLACKJACK_LOVE:
       case AppView.PLINKO_LOVE:
       case AppView.ASTROID_LOVE: {
-        let initialTab: 'blackjack' | 'plinko' | 'astroid' = 'blackjack';
+        let initialTab: 'heartbeat' | 'blackjack' | 'plinko' | 'astroid' = 'heartbeat';
+        if (currentView === AppView.BLACKJACK_LOVE) initialTab = 'blackjack';
         if (currentView === AppView.PLINKO_LOVE) initialTab = 'plinko';
         if (currentView === AppView.ASTROID_LOVE) initialTab = 'astroid';
         return <LoveGames defaultTab={initialTab} onUpdateBalance={syncBalance} currentTheme={currentTheme} />;
