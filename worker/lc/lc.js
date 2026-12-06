@@ -313,16 +313,9 @@ async function verifyFee(chain, hash, address) {
 }
 async function heartName(env, chain, address, name, hash) {
   const n = cleanName(name); if (n.length < 3) return { status: 400, error: 'Names need 3 to 16 letters, numbers, spaces, dots, dashes or underscores.' };
-  if (!hash) return { status: 400, error: 'Sign the name with your wallet to save it.' };
-  if (await env.CLAIMS.get(`hbnh:${chain}:${hash}`)) return { status: 400, error: 'That signature was already used.' };
-  try {
-    const { tx } = await getTx(chain, hash);
-    if (tx.TransactionType !== 'AccountSet') throw new Error('Not a name signature.');
-    if ((await toR(tx.Account)) !== address) throw new Error('Signature was not made by this wallet.');
-    const memo = (tx.Memos || []).map(m => unhexStr(m.Memo?.MemoData)).join('|');
-    if (memo !== `HBNAME:${n}`) throw new Error('Signature does not match this name.');
-  } catch (e) { return { status: 400, error: String(e.message || e).slice(0, 160) }; }
-  await env.CLAIMS.put(`hbnh:${chain}:${hash}`, address, { expirationTtl: 90 * 86400 });
+  const lk = `hnu:${chain}:${n.toLowerCase()}`; const owner = await env.CLAIMS.get(lk); if (owner && owner !== address) return { status: 400, error: 'That name is taken. Pick another.' };
+  const old = await env.CLAIMS.get(`hn:${chain}:${address}`); if (old && old.toLowerCase() !== n.toLowerCase()) await env.CLAIMS.delete(`hnu:${chain}:${old.toLowerCase()}`);
+  await env.CLAIMS.put(lk, address);
   await env.CLAIMS.put(`hn:${chain}:${address}`, n); return { status: 200, ok: true, name: n };
 }
 async function heartStart(env, chain, address, payHash) {
