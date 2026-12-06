@@ -825,11 +825,11 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
       <section className="relative pt-4 md:pt-10">
         <div className="grid lg:grid-cols-[1.2fr_1fr] gap-10 lg:gap-14 items-center">
           <div className="rise">
-            <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-primary/25 bg-primary/10 text-[10px] font-extrabold uppercase tracking-[0.22em] text-primary mb-7">
+            <div className="inline-flex max-w-full items-center gap-2 px-3.5 sm:px-4 py-2 rounded-full border border-primary/25 bg-primary/10 text-[clamp(8px,2.5vw,11px)] whitespace-nowrap font-extrabold uppercase tracking-[0.1em] sm:tracking-[0.22em] text-primary mb-7">
               <LiveDot state={stats.status} />
               {isLuma ? 'LUMA Network · a product by BONSAI' : 'XRP Ledger · PetPals ecosystem live'}
             </div>
-            <h1 className="text-5xl md:text-7xl font-black tracking-tight leading-[0.98] text-white">
+            <h1 className="text-[clamp(3.4rem,17vw,6.5rem)] lg:text-[clamp(5rem,8vw,8.5rem)] font-black tracking-tighter leading-[0.92] text-white">
               {isLuma ? (<>Love, on its<br /><span className="red-gradient-text">own ledger.</span></>) : (<>Love is a<br /><span className="red-gradient-text">currency.</span></>)}
             </h1>
             <p className="mt-7 text-zinc-400 text-lg md:text-xl leading-relaxed font-light max-w-xl">
@@ -837,16 +837,16 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onUpdateBalance, onSw
                 ? 'LOVE now lives on LUMA too — an XRPL-protocol network with 3–5 second ledgers and minimal fees. Hold it, bridge it and build with it through Starsky.'
                 : 'Redefining appreciation on the XRP Ledger. From digital art to the PetPals platform, we weave love into the fabric of decentralized finance.'}
             </p>
-            <div className="mt-9 flex flex-wrap gap-3.5">
+            <div className="mt-9 grid grid-cols-2 gap-3 w-full max-w-md [&>*]:w-full [&>*]:!px-3 [&>*]:whitespace-nowrap [&>*]:justify-center">
               {isLuma ? (
                 <>
-                  <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-primary h-12 px-7 text-sm"><WalletIcon size={16} /> Open Starsky</a>
-                  <button onClick={() => onNavigate(AppView.LUMA_NETWORK)} className="btn-ghost h-12 px-7 text-sm cursor-pointer"><Orbit size={16} /> Explore LUMA</button>
+                  <a href={cfg.walletUrl} target="_blank" rel="noreferrer" className="btn-primary h-12 text-sm"><WalletIcon size={16} /> Open Starsky</a>
+                  <button onClick={() => onNavigate(AppView.LUMA_NETWORK)} className="btn-ghost h-12 text-sm cursor-pointer"><Orbit size={16} /> Explore LUMA</button>
                 </>
               ) : (
                 <>
-                  <button onClick={() => onNavigate(AppView.PETPALS)} className="btn-primary h-12 px-7 text-sm cursor-pointer"><PawPrint size={16} /> Explore PetPals</button>
-                  <button onClick={() => onNavigate(AppView.TRADE_SWAP)} className="btn-ghost h-12 px-7 text-sm cursor-pointer"><Repeat size={16} /> Trade LOVE</button>
+                  <button onClick={() => onNavigate(AppView.PETPALS)} className="btn-primary h-12 text-sm cursor-pointer"><PawPrint size={16} /> Explore PetPals</button>
+                  <button onClick={() => onNavigate(AppView.TRADE_SWAP)} className="btn-ghost h-12 text-sm cursor-pointer"><Repeat size={16} /> Trade LOVE</button>
                 </>
               )}
             </div>
