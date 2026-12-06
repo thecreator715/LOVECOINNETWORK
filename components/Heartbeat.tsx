@@ -115,7 +115,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
     const r: Result = { taps: st.taps, b10, b50, b100, base: base * TAP, bonus: (b10 * 10 + b50 * 50 + b100 * 100) * TAP, total: (base + b10 * 10 + b50 * 50 + b100 * 100) * TAP, bonuses: [...st.bonuses], practice: !st.id };
     setRes(r); if (st.taps > best) { setBest(st.taps); localStorage.setItem('hb_best', String(st.taps)); }
     if (st.id && wallet && st.taps > 0) {
-      setBusy(true); const j = await post('/lc/heart/claim', { address: wallet.address, id: st.id, taps: st.taps, b10, b50, b100 }); setBusy(false);
+      setBusy(true); const j = await post('/lc/heart/claim', { address: wallet.address, id: st.id, taps: st.taps, b10, b50, b100 }); setBusy(false); loadBoard();
       if (j.ok) { setRes({ ...r, hash: j.hash, paid: j.amount }); if (j.amount) { const cur = parseFloat(localStorage.getItem(CHAIN.balanceKey) || '0') || 0; const nb = cur + j.amount; localStorage.setItem(CHAIN.balanceKey, String(nb)); onUpdateBalance?.(nb); } loadBoard(); }
       else setRes({ ...r, err: j.error });
     }

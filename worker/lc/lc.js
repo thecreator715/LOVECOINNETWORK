@@ -357,17 +357,17 @@ async function heartClaim(env, chain, address, b) {
     const bk = `hb:${chain}:${today()}`; let bd = (await J2(env, bk)) || []; bd.push(entry); bd.sort((x, y) => y.amount - x.amount); await env.CLAIMS.put(bk, JSON.stringify(bd.slice(0, 20)), { expirationTtl: 3 * 86400 });
     const ak = `hba:${chain}`; let ad = (await J2(env, ak)) || []; ad.push(entry); ad.sort((x, y) => y.amount - x.amount || y.taps - x.taps);
     const seen = new Set(); ad = ad.filter(e => !seen.has(e.a) && seen.add(e.a)).slice(0, 25); await env.CLAIMS.put(ak, JSON.stringify(ad));
-    const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += amount; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
+    const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += hash ? amount : 0; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
   };
   if (amount < 0.01) { await record(); return { status: 200, ok: true, amount: 0, taps }; }
   const mine = await lines(chain, payer(chain)).catch(() => []); const r = findLine(mine, CH[chain].love, ['LOVE']);
-  if (!r || Math.abs(parseFloat(r.balance)) < amount) return { status: 503, error: 'The Heartbeat prize pool is empty right now.' };
+  if (!r || Math.abs(parseFloat(r.balance)) < amount) { await record(); return { status: 503, error: 'The Heartbeat prize pool is empty right now. Your score was still recorded.', taps }; }
   await env.CLAIMS.put(dk, String(used + amount), { expirationTtl: 90000 });
   try {
     const hash = await pay(env, chain, address, amount, hexCur('LOVE'), CH[chain].love, 'heartbeat', `HB_${taps}_${b10}_${b50}_${b100}`);
     await logActivity(env, chain, 'heartbeat', 'LOVE', address, amount, hash); await record(hash);
     return { status: 200, ok: true, hash, amount, taps };
-  } catch (e) { await env.CLAIMS.put(dk, String(used)); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
+  } catch (e) { await env.CLAIMS.put(dk, String(used)); await record(); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
 }
 
 // ---------- router ----------
