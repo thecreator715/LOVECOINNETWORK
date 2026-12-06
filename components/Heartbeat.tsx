@@ -73,7 +73,7 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const pm = new THREE.PointsMaterial({ color: '#ffb347', size: 0.045, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }); const pts = new THREE.Points(pg, pm); scene.add(pts);
     const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
-    const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.position.z = w / h < 0.9 ? 8.2 : 6.2; };
+    const resize = () => { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.position.z = w / h < 0.9 ? 13 : 6.2; };
     resize(); const ro = new ResizeObserver(resize); ro.observe(host);
     let raf = 0, t0 = performance.now(), pointerShake = 0, lastHud = 0;
     const onDown = (e: PointerEvent) => {
@@ -82,14 +82,14 @@ export const Heartbeat: React.FC<Props> = ({ onUpdateBalance }) => {
       if (!ray.intersectObject(heart).length) { pointerShake = 1; return; }
       const now = performance.now(); const inBonus = now < st.bonusUntil; const m = inBonus ? st.mult : 1;
       st.taps++; st.b[m] = (st.b[m] || 0) + 1; st.kick = Math.min(0.5, st.kick + 0.2); st.earned += TAP * m;
-      if (!inBonus) { st.heat = Math.min(100, st.heat + 3.2); if (st.heat >= 100) { const n = st.bonuses.length; const roll = Math.random(); const mu = n === 0 ? 10 : roll < 0.12 + n * 0.04 ? 100 : roll < 0.5 ? 50 : 10; st.mult = mu; st.bonusUntil = now + BONUS_MS; st.bonuses.push(mu); st.heat = 100; horn(); buzz([40, 30, 80, 30, 120]); } }
+      if (!inBonus) { st.heat = Math.min(100, st.heat + 1.8); if (st.heat >= 100) { const n = st.bonuses.length; const roll = Math.random(); const mu = n === 0 ? 10 : roll < 0.12 + n * 0.04 ? 100 : roll < 0.5 ? 50 : 10; st.mult = mu; st.bonusUntil = now + BONUS_MS; st.bonuses.push(mu); st.heat = 100; horn(); buzz([40, 30, 80, 30, 120]); } }
       thump(st.heat, inBonus); if (!inBonus) buzz(10); else buzz([14, 8, 14]);
       const id = ++fid.current; setFloats(f => [...f.slice(-14), { id, x: e.clientX - r.left, y: e.clientY - r.top, t: `+${(TAP * m).toFixed(2)}`, big: m > 1 }]); setTimeout(() => setFloats(f => f.filter(x => x.id !== id)), 900);
     };
     cv.addEventListener('pointerdown', onDown);
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop); const st = S.current; const dt = Math.min(0.05, (now - t0) / 1000); t0 = now;
-      const inBonus = now < st.bonusUntil; if (st.phase === 'play') { if (inBonus) st.heat = 100; else { st.heat = Math.max(0, st.heat - dt * 14); if (st.mult > 1 && st.bonusUntil && now >= st.bonusUntil) { st.mult = 1; st.heat = 0; } } } else if (st.phase !== 'count') st.heat = Math.max(0, st.heat - dt * 30);
+      const inBonus = now < st.bonusUntil; if (st.phase === 'play') { if (inBonus) st.heat = 100; else { st.heat = Math.max(0, st.heat - dt * 12); if (st.mult > 1 && st.bonusUntil && now >= st.bonusUntil) { st.mult = 1; st.heat = 0; } } } else if (st.phase !== 'count') st.heat = Math.max(0, st.heat - dt * 30);
       const bpm = 58 + st.heat * 1.5 + (inBonus ? 40 : 0) + (st.phase === 'play' ? 10 : 0); const ph = ((now / 1000) * bpm / 60) % 1;
       st.kick *= Math.pow(0.001, dt); const sc = 1.55 * (1 + 0.075 * pump(ph) + st.kick * 0.5); heart.scale.setScalar(sc);
       heart.rotation.y = Math.sin(now / 1800) * 0.35 + Math.sin(now / 420) * 0.04 * (st.heat / 100); heart.rotation.x = Math.sin(now / 2300) * 0.08; heart.rotation.z = pointerShake * Math.sin(now / 25) * 0.05; pointerShake *= 0.9;
