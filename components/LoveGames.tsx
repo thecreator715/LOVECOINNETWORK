@@ -22,12 +22,13 @@ import { BlackjackLove } from './BlackjackLove';
 import { PlinkoLove } from './PlinkoLove';
 import { AstroidLove } from './AstroidLove';
 import { LovePrize } from './LovePrize';
+import { Heartbeat } from './Heartbeat';
 import { CHAIN } from '../services/chain';
 import { GAMES_LIVE } from '../services/gamesLive';
 import { rToL } from '../services/lumaAddr';
 
 interface LoveGamesProps {
-  defaultTab?: 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot';
+  defaultTab?: 'heartbeat' | 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot';
   onUpdateBalance: (newBalance: number) => void;
   currentTheme: string;
 }
@@ -40,18 +41,18 @@ const FEE_WALLET_SEED = ((import.meta as any).env?.VITE_FEE_WALLET_SEED || '');
 const UNIONCOIN_ISSUER = 'rMYeffeDZeJtMWDM7StFj3hQxpB5KL6hfa';
 
 export const LoveGames: React.FC<LoveGamesProps> = ({ 
-  defaultTab = 'blackjack', 
+  defaultTab = 'heartbeat', 
   onUpdateBalance, 
   currentTheme 
 }) => {
-  const [activeTab, setActiveTab] = useState<'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot'>((() => {
+  const [activeTab, setActiveTab] = useState<'heartbeat' | 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot'>((() => {
     // Read from localStorage to persist previous tab
     const saved = localStorage.getItem('love_active_game_tab');
-    if (saved === 'blackjack' || saved === 'plinko' || saved === 'astroid' || saved === 'scratchers' || saved === 'jackpot') return saved;
+    if (saved === 'heartbeat' || saved === 'blackjack' || saved === 'plinko' || saved === 'astroid' || saved === 'scratchers' || saved === 'jackpot') return saved;
     return defaultTab;
   })());
 
-  const handleTabChange = (tab: 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot') => {
+  const handleTabChange = (tab: 'heartbeat' | 'blackjack' | 'plinko' | 'astroid' | 'scratchers' | 'jackpot') => {
     setActiveTab(tab);
     localStorage.setItem('love_active_game_tab', tab);
     // Play clicking tone
@@ -439,7 +440,7 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
             <Gamepad2 className="text-rose-500 animate-pulse animate-duration-1000" size={12} fill="currentColor" />
             <span className="text-[10px] font-black tracking-widest text-rose-500 uppercase">LOVE ARCADE ROOM</span>
           </div>
-          <h1 className="text-4xl font-extrabold uppercase text-white tracking-tight leading-none">
+          <h1 className="text-4xl md:text-5xl font-black uppercase text-white leading-none" style={{ fontFamily: "'Cinzel',Georgia,serif", letterSpacing: '.05em' }}>
             LOVE <span className="red-gradient-text">GAMES</span>
           </h1>
           <p className="text-zinc-500 text-[10px] md:text-xs font-bold uppercase tracking-[0.25em] mt-2 block">
@@ -448,7 +449,7 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
         </div>
 
         {/* Global Statistics Banner Widget */}
-        <div className="glass-panel p-3 bg-zinc-950/40 border border-white/5 rounded-2xl flex items-center justify-between gap-6">
+        <div style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(232,194,106,.2)' }} className="p-4 rounded-2xl flex items-center justify-between gap-6">
           <div className="text-left">
             <p className="text-[8px] text-zinc-500 font-extrabold uppercase tracking-widest leading-none">DONATION LEDGER</p>
             <p className="text-sm font-black text-emerald-450 mt-1 uppercase tracking-tight">{unionCoinBalance.toLocaleString()} UnionCoin</p>
@@ -465,7 +466,7 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
       </div>
 
       {/* Connected wallet strip */}
-      <div className="w-full mb-4 px-4 py-3 rounded-2xl border border-white/5 bg-zinc-950/60 flex flex-wrap items-center justify-between gap-3">
+      <div style={{ border: '1px solid rgba(232,194,106,.15)' }} className="w-full mb-4 px-4 py-3 rounded-2xl bg-zinc-950/60 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[8px] text-zinc-500 font-extrabold uppercase tracking-widest leading-none">{CHAIN.isLuma ? 'LUMA' : 'XRPL'} wallet</p>
           <p className="text-xs font-mono font-bold text-zinc-200 mt-1 truncate">
@@ -485,70 +486,27 @@ export const LoveGames: React.FC<LoveGamesProps> = ({
       </div>
 
       {/* Primary Sub-Navigation Game Selector Tabs */}
-      <div className="w-full flex gap-1 bg-zinc-950/90 border border-white/5 p-1 rounded-[1.5rem] mb-6 shadow-2xl h-14 items-center overflow-x-auto scrollbar-none flex-nowrap">
-        <button
-          onClick={() => handleTabChange('blackjack')}
-          className={`flex-1 h-full min-w-[130px] md:min-w-0 flex items-center justify-center gap-2 px-3 rounded-2xl text-[11px] md:text-xs font-black uppercase tracking-widest transition-all duration-300 cursor-pointer shrink-0 ${
-            activeTab === 'blackjack'
-              ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/10'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Coins size={14} />
-          <span>BLACKJACK</span>
-        </button>
-
-        <button
-          onClick={() => handleTabChange('plinko')}
-          className={`flex-1 h-full min-w-[130px] md:min-w-0 flex items-center justify-center gap-2 px-3 rounded-2xl text-[11px] md:text-xs font-black uppercase tracking-widest transition-all duration-300 cursor-pointer shrink-0 ${
-            activeTab === 'plinko'
-              ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/10'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Sparkles size={14} />
-          <span>PLINKO</span>
-        </button>
-
-        <button
-          onClick={() => handleTabChange('astroid')}
-          className={`flex-1 h-full min-w-[130px] md:min-w-0 flex items-center justify-center gap-2 px-3 rounded-2xl text-[11px] md:text-xs font-black uppercase tracking-widest transition-all duration-300 cursor-pointer shrink-0 ${
-            activeTab === 'astroid'
-              ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/10'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Heart size={14} fill={activeTab === 'astroid' ? 'currentColor' : 'none'} />
-          <span>ASTROID</span>
-        </button>
-
-        <button
-          onClick={() => handleTabChange('scratchers')}
-          className={`flex-1 h-full min-w-[130px] md:min-w-0 flex items-center justify-center gap-2 px-3 rounded-2xl text-[11px] md:text-xs font-black uppercase tracking-widest transition-all duration-300 cursor-pointer shrink-0 ${
-            activeTab === 'scratchers'
-              ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/10'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Heart size={14} fill={activeTab === 'scratchers' ? 'currentColor' : 'none'} />
-          <span>SCRATCHERS</span>
-        </button>
-
-        <button
-          onClick={() => handleTabChange('jackpot')}
-          className={`flex-1 h-full min-w-[130px] md:min-w-0 flex items-center justify-center gap-2 px-3 rounded-2xl text-[11px] md:text-xs font-black uppercase tracking-widest transition-all duration-300 cursor-pointer shrink-0 ${
-            activeTab === 'jackpot'
-              ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/10'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          🎰
-          <span>SLOTS</span>
-        </button>
+      <div className="w-full flex gap-2 p-1.5 rounded-[1.75rem] mb-6 overflow-x-auto scrollbar-none flex-nowrap" style={{ background: 'linear-gradient(#0b0609,#070407)', border: '1px solid rgba(232,194,106,.18)', boxShadow: '0 20px 60px -20px rgba(0,0,0,.8)' }}>
+        {([
+          ['heartbeat', 'HEARTBEAT', <Heart size={14} fill="currentColor" />, 'NEW'],
+          ['blackjack', 'BLACKJACK', <Coins size={14} />, ''],
+          ['plinko', 'PLINKO', <Sparkles size={14} />, ''],
+          ['astroid', 'ASTROID', <Heart size={14} />, ''],
+          ['scratchers', 'SCRATCHERS', <Gift size={14} />, ''],
+          ['jackpot', 'SLOTS', <span className="text-sm leading-none">🎰</span>, ''],
+        ] as [typeof activeTab, string, React.ReactNode, string][]).map(([id, label, icon, tag]) => (
+          <button key={id} onClick={() => handleTabChange(id)}
+            className={`relative flex-1 h-12 min-w-[128px] md:min-w-0 flex items-center justify-center gap-2 px-4 rounded-2xl text-[11px] font-black uppercase tracking-[0.18em] transition-all duration-300 cursor-pointer shrink-0 ${activeTab === id ? 'text-white' : 'text-zinc-500 hover:text-zinc-200'}`}
+            style={activeTab === id ? { background: 'linear-gradient(135deg,#a50f2a,#e0344e 60%,#c9a24a)', boxShadow: '0 10px 30px -8px rgba(220,30,60,.65)' } : undefined}>
+            {icon}<span>{label}</span>
+            {tag && <span className="absolute -top-1 -right-1 text-[8px] px-1.5 py-0.5 rounded-full font-black text-black" style={{ background: '#e8c26a' }}>{tag}</span>}
+          </button>
+        ))}
       </div>
 
       {/* Main active game slot */}
       <div className="w-full animate-in zoom-in-99 duration-500">
+        {activeTab === 'heartbeat' && <Heartbeat onUpdateBalance={onUpdateBalance} currentTheme={currentTheme} />}
         {activeTab === 'blackjack' && (
           <BlackjackLove 
             onUpdateBalance={onUpdateBalance} 

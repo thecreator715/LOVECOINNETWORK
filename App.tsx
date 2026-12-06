@@ -9,6 +9,7 @@ import Meditation from './components/Meditation';
 import Treasury from './components/Treasury';
 import Settings from './components/Settings';
 import PetPals from './components/PetPals';
+import LoveDocs from './components/LoveDocs';
 import Whitepaper from './components/Whitepaper';
 import About from './components/About';
 import TradeSwap from './components/TradeSwap';
@@ -16,7 +17,7 @@ import LoveBot from './components/LoveBot';
 import Wallet from './components/Wallet';
 import LoveFaucet from './components/LoveFaucet';
 import LoveOracle from './components/LoveOracle';
-import LoveDollars from './components/LoveDollars';
+import LoveBonds from './components/LoveBonds';
 import { LovePrize } from './components/LovePrize';
 import { EcosystemFaucetWidget } from './components/EcosystemFaucetWidget';
 import { BlackjackLove } from './components/BlackjackLove';
@@ -221,6 +222,7 @@ const App: React.FC = () => {
           />
         );
       case AppView.WHITEPAPER: return <Whitepaper />;
+      case AppView.DOCS: return <LoveDocs />;
       case AppView.ABOUT: return <About onNavigate={handleNavigate} />;
       case AppView.TRADE_SWAP:
         return (
@@ -234,14 +236,14 @@ const App: React.FC = () => {
       case AppView.WALLET: return <Wallet />;
       case AppView.LOVEDOLLARS:
         return (
-          <XrplOnlyGate name="LoveBonds" onNavigate={handleNavigate}>
-            <LoveDollars
+          <>
+            <LoveBonds
               globalBalance={loveBalance}
               onUpdateGlobalBalance={syncBalance}
               deepLinkParams={deepLinkRedeem}
               onClearDeepLinkParams={() => setDeepLinkRedeem(null)}
             />
-          </XrplOnlyGate>
+          </>
         );
       case AppView.LOVE_FAUCET: return <LoveFaucet onUpdateBalance={syncBalance} />;
       case AppView.LOVEPRIZE: return <LoveGames defaultTab="scratchers" onUpdateBalance={syncBalance} currentTheme={currentTheme} />;

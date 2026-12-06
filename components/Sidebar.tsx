@@ -2,7 +2,7 @@ import React from 'react';
 import { Network,
   LayoutDashboard, Coins, Heart, Flower2, LockKeyhole, Settings, ChevronLeft, ChevronRight,
   Activity, PawPrint, FileText, Info, Repeat, HeartHandshake, Twitter, MessageSquare, Link as LinkIcon,
-  Download, PieChart, Wallet as WalletIcon, Droplets, Binary, Banknote, Gamepad2, Orbit,
+  Download, PieChart, Wallet as WalletIcon, Droplets, Binary, Banknote, Gamepad2, Orbit, BookOpen,
 } from 'lucide-react';
 import { AppView } from '../types';
 import { useNetwork } from '../services/network';
@@ -60,6 +60,7 @@ export const NAV_GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { id: AppView.ABOUT, label: 'About', icon: Info },
       { id: AppView.WHITEPAPER, label: 'Whitepaper', icon: FileText },
+      { id: AppView.DOCS, label: 'Docs', icon: BookOpen, badge: 'NEW' },
       { id: AppView.SETTINGS, label: 'Settings', icon: Settings },
     ],
   },

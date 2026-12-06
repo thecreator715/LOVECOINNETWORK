@@ -11,6 +11,7 @@ export enum AppView {
   SETTINGS = 'settings',
   PETPALS = 'petpals',
   WHITEPAPER = 'whitepaper',
+  DOCS = 'docs',
   ABOUT = 'about',
   TRADE_SWAP = 'trade_swap',
   LOVEBOT = 'lovebot',

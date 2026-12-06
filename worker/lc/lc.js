@@ -208,6 +208,122 @@ async function autoRun(env) {
   } while (cursor);
 }
 
+
+// ---------- Love Bonds (LOVE-backed redeemable NFTs) ----------
+const BOND_TAXON = 777, BOND_MIN = 1, BOND_MAX = 1e9;
+const unhexStr = h => { try { return new TextDecoder().decode(unhex(String(h || ''))); } catch { return ''; } };
+const J2 = async (env, k) => { try { return JSON.parse(await env.CLAIMS.get(k) || 'null'); } catch { return null; } };
+async function getTx(chain, hash) {
+  let x; try { x = await rpc(chain, 'tx', { transaction: hash }); } catch (e) { throw new Error(e.code === 'txnNotFound' ? 'Transaction not found yet. Wait a few seconds and retry.' : 'Could not read the transaction.'); }
+  if (!x.validated) throw new Error('Transaction is not validated yet. Retry in a few seconds.');
+  if ((x.meta?.TransactionResult || x.metaData?.TransactionResult) !== 'tesSUCCESS') throw new Error('That transaction did not succeed.');
+  return { tx: x.tx_json || x, meta: x.meta || x.metaData };
+}
+async function verifyPayment(chain, hash, address, serial) {
+  const { tx, meta } = await getTx(chain, hash);
+  if (tx.TransactionType !== 'Payment') throw new Error('Not a payment transaction.');
+  if ((await toR(tx.Account)) !== address) throw new Error('Payment was not sent by this wallet.');
+  if ((await toR(tx.Destination)) !== payer(chain)) throw new Error('Payment did not go to the bond reserve wallet.');
+  const d = meta?.delivered_amount ?? tx.Amount;
+  if (!d || typeof d !== 'object') throw new Error('Payment was not LOVE.');
+  if (!(['LOVE', hexCur('LOVE')].includes(String(d.currency).toUpperCase())) || (await toR(d.issuer)) !== CH[chain].love) throw new Error('Payment was not the real LOVE token.');
+  const memo = (tx.Memos || []).map(m => unhexStr(m.Memo?.MemoData)).join('|');
+  if (!memo.includes(`LB:${serial}`)) throw new Error('Payment memo does not match this bond serial.');
+  const amount = parseFloat(d.value); if (!(amount >= BOND_MIN && amount <= BOND_MAX)) throw new Error('Bond amount out of range.');
+  return amount;
+}
+async function bondTotals(env, chain, mut) {
+  const k = `bt:${chain}`; const t = (await J2(env, k)) || { issued: { count: 0, amount: 0 }, redeemed: { count: 0, amount: 0 }, refunded: { count: 0, amount: 0 }, since: Date.now() };
+  if (mut) { mut(t); await env.CLAIMS.put(k, JSON.stringify(t)); } return t;
+}
+async function bondLog(env, chain, type, serial, address, amount, hash) {
+  const ts = Date.now(); const inv = String(1e13 - ts).padStart(14, '0');
+  await env.CLAIMS.put(`bl:${chain}:${inv}:${serial.slice(-6)}`, JSON.stringify({ ts, type, serial, address, amount, hash }), { expirationTtl: 60 * 86400 });
+}
+async function findBondNft(chain, address, serial) {
+  let marker, all = [];
+  do { const r = await rpcA(chain, 'account_nfts', address, { limit: 400, ...(marker ? { marker } : {}) }); all = all.concat(r.account_nfts || []); marker = r.marker; } while (marker && all.length < 4000);
+  return all.find(n => Number(n.NFTokenTaxon) === BOND_TAXON && unhexStr(n.URI).includes(`s=${serial}&`)) || null;
+}
+async function bondRegister(env, chain, address, serial, payHash) {
+  if (!/^LB-[A-Z0-9]{4,24}$/.test(serial)) return { status: 400, error: 'Bad bond serial.' };
+  const existing = await J2(env, `bond:${chain}:${serial}`); if (existing) return { status: 200, ok: true, bond: existing, already: true };
+  if (await env.CLAIMS.get(`bondpay:${chain}:${payHash}`)) return { status: 409, error: 'That payment was already used.' };
+  const amount = await verifyPayment(chain, payHash, address, serial);
+  const nft = await findBondNft(chain, address, serial); if (!nft) return { status: 404, error: 'The bond NFT was not found in your wallet yet. Mint it first, or use refund.' };
+  if ((await toR(nft.Issuer)) !== address) return { status: 400, error: 'Bond NFT must be minted by the payer.' };
+  const bond = { serial, nftId: nft.NFTokenID, amount, owner: address, ts: Date.now(), status: 'active', payHash, chain };
+  await env.CLAIMS.put(`bond:${chain}:${serial}`, JSON.stringify(bond)); await env.CLAIMS.put(`bondpay:${chain}:${payHash}`, serial); await env.CLAIMS.put(`bondnft:${chain}:${nft.NFTokenID.toUpperCase()}`, serial);
+  await bondTotals(env, chain, t => { t.issued.count++; t.issued.amount += amount; });
+  await bondLog(env, chain, 'mint', serial, address, amount, payHash);
+  return { status: 200, ok: true, bond };
+}
+async function bondRedeem(env, chain, address, nftId, burnHash) {
+  const serial = await env.CLAIMS.get(`bondnft:${chain}:${String(nftId).toUpperCase()}`); if (!serial) return { status: 404, error: 'This NFT is not a registered Love Bond.' };
+  const bond = await J2(env, `bond:${chain}:${serial}`); if (!bond) return { status: 404, error: 'Bond record missing.' };
+  if (bond.status !== 'active') return { status: 409, error: bond.status === 'redeemed' ? 'This bond was already redeemed.' : `Bond is ${bond.status}.` };
+  const { tx } = await getTx(chain, burnHash);
+  if (tx.TransactionType !== 'NFTokenBurn' || String(tx.NFTokenID).toUpperCase() !== String(nftId).toUpperCase()) return { status: 400, error: 'That transaction is not a burn of this bond NFT.' };
+  if ((await toR(tx.Account)) !== address) return { status: 400, error: 'The burn was not made by this wallet.' };
+  const mine = await lines(chain, payer(chain)).catch(() => []); const r = findLine(mine, CH[chain].love, ['LOVE']);
+  if (!r || Math.abs(parseFloat(r.balance)) < bond.amount) return { status: 503, error: 'Bond reserve is temporarily short. Your burn is recorded; retry shortly.' };
+  bond.status = 'redeeming'; await env.CLAIMS.put(`bond:${chain}:${serial}`, JSON.stringify(bond));
+  try {
+    const hash = await pay(env, chain, address, bond.amount, hexCur('LOVE'), CH[chain].love, 'bond', `REDEEM_${serial}`);
+    bond.status = 'redeemed'; bond.redeemedBy = address; bond.redeemTx = burnHash; bond.payoutHash = hash; bond.redeemedAt = Date.now();
+    await env.CLAIMS.put(`bond:${chain}:${serial}`, JSON.stringify(bond));
+    await bondTotals(env, chain, t => { t.redeemed.count++; t.redeemed.amount += bond.amount; });
+    await bondLog(env, chain, 'redeem', serial, address, bond.amount, hash);
+    return { status: 200, ok: true, hash, amount: bond.amount, serial };
+  } catch (e) { bond.status = 'active'; await env.CLAIMS.put(`bond:${chain}:${serial}`, JSON.stringify(bond)); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
+}
+async function bondRefund(env, chain, address, serial, payHash) {
+  if (await J2(env, `bond:${chain}:${serial}`)) return { status: 409, error: 'This serial is already a registered bond.' };
+  if (await env.CLAIMS.get(`bondpay:${chain}:${payHash}`)) return { status: 409, error: 'That payment was already used.' };
+  const amount = await verifyPayment(chain, payHash, address, serial);
+  if (await findBondNft(chain, address, serial)) return { status: 409, error: 'The NFT exists in your wallet. Register the bond instead of refunding.' };
+  await env.CLAIMS.put(`bondpay:${chain}:${payHash}`, `refund:${serial}`);
+  try {
+    const hash = await pay(env, chain, address, amount, hexCur('LOVE'), CH[chain].love, 'bond', `REFUND_${serial}`);
+    await bondTotals(env, chain, t => { t.refunded.count++; t.refunded.amount += amount; }); await bondLog(env, chain, 'refund', serial, address, amount, hash);
+    return { status: 200, ok: true, hash, amount };
+  } catch (e) { await env.CLAIMS.delete(`bondpay:${chain}:${payHash}`); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
+}
+
+
+// ---------- Heartbeat (15s tap game) ----------
+const HB = { TAP: 0.01, MAXTAPS: 180, CAP_ROUND: 60, CAP_DAY: 300, COOLDOWN: 90000, MIN_MS: 14000, MAX_MS: 60000 };
+const today = () => new Date().toISOString().slice(0, 10);
+async function heartStart(env, chain, address) {
+  const last = await getN(env, `hl:${chain}:${address}`);
+  if (last && Date.now() - last < HB.COOLDOWN) return { status: 429, error: 'The heart is resting. Wait a moment before the next round.', nextAt: last + HB.COOLDOWN };
+  const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0;
+  if (used >= HB.CAP_DAY) return { status: 429, error: 'Daily Heartbeat limit reached. Come back tomorrow.' };
+  const id = hex(crypto.getRandomValues(new Uint8Array(8)));
+  await env.CLAIMS.put(`hs:${chain}:${address}`, JSON.stringify({ id, ts: Date.now() }), { expirationTtl: 300 });
+  return { status: 200, ok: true, id, startedAt: Date.now(), usedToday: used, dailyCap: HB.CAP_DAY };
+}
+async function heartClaim(env, chain, address, b) {
+  const s = await J2(env, `hs:${chain}:${address}`); if (!s || s.id !== b.id) return { status: 400, error: 'Round not found. Start a new round.' };
+  await env.CLAIMS.delete(`hs:${chain}:${address}`);
+  const el = Date.now() - s.ts; if (el < HB.MIN_MS || el > HB.MAX_MS) return { status: 400, error: 'Round timing was invalid.' };
+  const n = v => Math.max(0, Math.floor(Number(v) || 0)); const taps = n(b.taps), b10 = n(b.b10), b50 = n(b.b50), b100 = n(b.b100);
+  if (taps > HB.MAXTAPS || b10 + b50 + b100 > taps) return { status: 400, error: 'Tap count rejected.' };
+  const base = taps - b10 - b50 - b100; let amount = (base + b10 * 10 + b50 * 50 + b100 * 100) * HB.TAP; amount = Math.min(+amount.toFixed(2), HB.CAP_ROUND);
+  const dk = `hd:${chain}:${address}:${today()}`; const used = parseFloat(await env.CLAIMS.get(dk) || '0') || 0; amount = Math.min(amount, +(HB.CAP_DAY - used).toFixed(2));
+  if (amount < 0.01) return { status: 200, ok: true, amount: 0, taps };
+  const mine = await lines(chain, payer(chain)).catch(() => []); const r = findLine(mine, CH[chain].love, ['LOVE']);
+  if (!r || Math.abs(parseFloat(r.balance)) < amount) return { status: 503, error: 'The Heartbeat prize pool is empty right now.' };
+  await env.CLAIMS.put(`hl:${chain}:${address}`, String(Date.now()), { expirationTtl: 3600 }); await env.CLAIMS.put(dk, String(used + amount), { expirationTtl: 90000 });
+  try {
+    const hash = await pay(env, chain, address, amount, hexCur('LOVE'), CH[chain].love, 'heartbeat', `HB_${taps}_${b10}_${b50}_${b100}`);
+    await logActivity(env, chain, 'heartbeat', 'LOVE', address, amount, hash);
+    const bk = `hb:${chain}:${today()}`; let bd = (await J2(env, bk)) || []; bd.push({ a: address, taps, amount, ts: Date.now() }); bd.sort((x, y) => y.amount - x.amount); bd = bd.slice(0, 20); await env.CLAIMS.put(bk, JSON.stringify(bd), { expirationTtl: 3 * 86400 });
+    const tk = `hbt:${chain}`; const t = (await J2(env, tk)) || { rounds: 0, taps: 0, paid: 0, best: 0 }; t.rounds++; t.taps += taps; t.paid += amount; t.best = Math.max(t.best, amount); await env.CLAIMS.put(tk, JSON.stringify(t));
+    return { status: 200, ok: true, hash, amount, taps };
+  } catch (e) { await env.CLAIMS.delete(`hl:${chain}:${address}`); await env.CLAIMS.put(dk, String(used)); return { status: 502, error: String(e.message || e).slice(0, 200) }; }
+}
+
 // ---------- router ----------
 async function handle(req, env, url) {
   const p = url.pathname; if (!p.startsWith('/lc/')) return null;
@@ -229,6 +345,31 @@ async function handle(req, env, url) {
       for (const [t, c] of Object.entries(REW[chain])) { const l = findLine(ls, c.issuer, c.names); out[t] = l ? Math.abs(parseFloat(l.balance)) : 0; }
       return J({ ok: true, wallet: acct, native, tokens: out });
     }
+    if (p === '/lc/bond/stats') {
+      const chain = chainOf(q.get('chain')); const t = await bondTotals(env, chain); const acct = payer(chain); let reserve = null;
+      const ls = await lines(chain, acct).catch(() => null); if (ls) { const l = findLine(ls, CH[chain].love, ['LOVE']); reserve = l ? Math.abs(parseFloat(l.balance)) : 0; }
+      const out = Math.max(0, t.issued.amount - t.redeemed.amount - t.refunded.amount);
+      return J({ ok: true, totals: t, outstanding: out, reserve, wallet: acct, reserveRatio: out > 0 && reserve != null ? reserve / out : null });
+    }
+    if (p === '/lc/bond/feed') {
+      const chain = chainOf(q.get('chain')); const l = await env.CLAIMS.list({ prefix: `bl:${chain}:`, limit: 60 }); const items = [];
+      for (const k of l.keys) { const v = await J2(env, k.name); if (v) items.push(v); } return J({ ok: true, items });
+    }
+    if (p === '/lc/bond/get') {
+      const chain = chainOf(q.get('chain')); let serial = q.get('serial'); const id = q.get('id');
+      if (!serial && id) serial = await env.CLAIMS.get(`bondnft:${chain}:${id.toUpperCase()}`);
+      const b = serial ? await J2(env, `bond:${chain}:${serial}`) : null; return J({ ok: true, bond: b });
+    }
+    if (p === '/lc/bond/lookup') {
+      const chain = chainOf(q.get('chain')); const ids = (q.get('ids') || '').split(',').filter(Boolean).slice(0, 60); const out = {};
+      for (const id of ids) { const s2 = await env.CLAIMS.get(`bondnft:${chain}:${id.toUpperCase()}`); if (s2) out[id.toUpperCase()] = await J2(env, `bond:${chain}:${s2}`); }
+      return J({ ok: true, bonds: out });
+    }
+    if (p === '/lc/heart/board') {
+      const chain = chainOf(q.get('chain')); const bd = (await J2(env, `hb:${chain}:${today()}`)) || []; const t = (await J2(env, `hbt:${chain}`)) || { rounds: 0, taps: 0, paid: 0, best: 0 };
+      const me = q.get('address') ? await toR(q.get('address')) : null; const used = me ? parseFloat(await env.CLAIMS.get(`hd:${chain}:${me}:${today()}`) || '0') || 0 : 0; const last = me ? await getN(env, `hl:${chain}:${me}`) : 0;
+      return J({ ok: true, board: bd.slice(0, 10), totals: t, usedToday: used, dailyCap: HB.CAP_DAY, nextAt: last ? last + HB.COOLDOWN : 0, tap: HB.TAP });
+    }
     if (p === '/lc/activity') {
       const chain = chainOf(q.get('chain')); const l = await env.CLAIMS.list({ prefix: `act:${chain}:`, limit: 100 }); const out = [];
       for (const k of l.keys) { try { out.push(JSON.parse(await env.CLAIMS.get(k.name))); } catch {} }
@@ -246,6 +387,11 @@ async function handle(req, env, url) {
     if (!seedOf(env, payer(chain))) return J({ error: 'Payouts are not configured for this network yet.' }, 503);
     if (p === '/lc/faucet') { const r = await doFaucet(env, chain, address, req.headers.get('cf-connecting-ip') || 'x'); return J(r, r.status); }
     if (p === '/lc/rewards') { const r = await doReward(env, chain, address, String(b.token || '').toUpperCase(), !!b.start); return J(r, r.status); }
+    if (p === '/lc/bond/register') { const r = await bondRegister(env, chain, address, String(b.serial || ''), String(b.payHash || '')); return J(r, r.status); }
+    if (p === '/lc/bond/redeem') { const r = await bondRedeem(env, chain, address, String(b.nftId || ''), String(b.burnHash || '')); return J(r, r.status); }
+    if (p === '/lc/bond/refund') { const r = await bondRefund(env, chain, address, String(b.serial || ''), String(b.payHash || '')); return J(r, r.status); }
+    if (p === '/lc/heart/start') { const r = await heartStart(env, chain, address); return J(r, r.status); }
+    if (p === '/lc/heart/claim') { const r = await heartClaim(env, chain, address, b); return J(r, r.status); }
     if (p === '/lc/auto') {
       const reg = { faucet: !!b.faucet, vaults: (Array.isArray(b.vaults) ? b.vaults : []).map(x => String(x).toUpperCase()).filter(x => REW[chain][x]) };
       const k = `auto:${chain}:${address}`;
