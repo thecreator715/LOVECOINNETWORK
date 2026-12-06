@@ -211,3 +211,21 @@ html[data-network='LUMA'] .app-backdrop { background: radial-gradient(1200px 700
 /* Tabular figures for data */
 .num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
 .mono { font-family: var(--font-mono); }
+
+/* Full-width pages + mobile fit */
+main .max-w-7xl, main .max-w-6xl, main .max-w-5xl, main .max-w-4xl { max-width: none !important; }
+main { -webkit-overflow-scrolling: touch; }
+main img, main svg, main video, main canvas { max-width: 100%; }
+main table { display: block; max-width: 100%; overflow-x: auto; }
+@media (max-width: 640px) {
+  html, body { overflow-x: hidden; }
+  main .grid { min-width: 0; }
+  main .grid > * { min-width: 0; }
+  main [class*="p-10"], main [class*="p-8"] { padding: 1.1rem !important; }
+  main [class*="px-10"], main [class*="px-8"] { padding-left: 1rem !important; padding-right: 1rem !important; }
+  main [class*="gap-10"], main [class*="gap-8"] { gap: 1rem !important; }
+  main [class*="text-7xl"], main [class*="text-6xl"] { font-size: 2.4rem !important; line-height: 1.05 !important; }
+  main [class*="text-5xl"], main [class*="text-4xl"] { font-size: 1.9rem !important; line-height: 1.1 !important; }
+  main button, main a, main input, main select { min-height: 40px; }
+  main input, main select, main textarea { font-size: 16px; }
+}

@@ -352,7 +352,7 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 md:px-10 py-6 md:py-10 relative w-full">
+        <div className="max-w-none w-full px-3 sm:px-5 md:px-8 xl:px-10 py-4 md:py-8 relative w-full">
           <div className={`${currentView === AppView.LOVEBOT ? 'block' : 'hidden'} w-full`}>
             <LoveBot />
           </div>
