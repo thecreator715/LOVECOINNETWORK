@@ -600,17 +600,12 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
                 {tokens.map((t, i) => ({ t, i })).filter(({ t }) => !t.extra).map(({ t, i }) => {
                   const e = eco[t.sym]; const b = bals[t.sym] ?? 0; const has = haveLine[t.sym];
                   return (
-                    <div key={t.sym + t.issuer} className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0"><div className="text-xs font-extrabold text-white truncate">{t.sym}</div>
-                          <div className="text-[10px] text-zinc-500" style={MONO}>{e?.price != null ? `${fmt(e.price, 6)} ${NATIVE}` : e ? "No pool" : "—"}</div></div>
-                        <div className="text-right"><div className="text-sm font-bold text-white" style={MONO}>{wallet && balState !== "none" ? fmt(b, 4) : "—"}</div>
-                          <div className="text-[10px] text-zinc-500" style={MONO}>{wallet && e?.price != null ? `≈ ${fmt(b * e.price, 4)} ${NATIVE}` : "—"}</div></div>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 mt-2">
-                        <span className={`text-[10px] font-bold ${wallet && balState === "live" ? (has ? "text-emerald-400" : "text-zinc-500") : "text-zinc-600"}`}>{wallet && balState === "live" ? (has ? "Trustline set" : "No trustline") : ""}</span>
-                        <button onClick={() => { setTi(i); setTab("pool"); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="btn-ghost !py-1 !px-3 !text-[11px]">Trade</button>
-                      </div>
+                    <div key={t.sym + t.issuer} className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5 flex items-center gap-2">
+                      <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 text-xs font-extrabold text-white truncate"><span title={wallet && balState === "live" ? (has ? "Trustline set" : "No trustline") : ""} className={`w-1.5 h-1.5 rounded-full shrink-0 ${wallet && balState === "live" ? (has ? "bg-emerald-400" : "bg-zinc-600") : "bg-transparent"}`} />{t.sym}</div>
+                        <div className="text-[10px] text-zinc-500 truncate" style={MONO}>{e?.price != null ? `${fmt(e.price, 6)} ${NATIVE}` : e ? "No pool" : "—"}</div></div>
+                      <div className="text-right min-w-0"><div className="text-xs font-bold text-white truncate" style={MONO}>{wallet && balState !== "none" ? fmt(b, 2) : "—"}</div>
+                        <div className="text-[10px] text-zinc-500 truncate" style={MONO}>{wallet && e?.price != null ? `≈ ${fmt(b * e.price, 2)} ${NATIVE}` : "—"}</div></div>
+                      <button onClick={() => { setTi(i); setTab("pool"); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="btn-ghost !py-1.5 !px-3 !text-[11px] shrink-0">Trade</button>
                     </div>);
                 })}
               </div>
