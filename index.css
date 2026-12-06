@@ -229,3 +229,8 @@ main table { display: block; max-width: 100%; overflow-x: auto; }
   main button, main a, main input, main select { min-height: 40px; }
   main input, main select, main textarea { font-size: 16px; }
 }
+
+@keyframes aboutFloat { 0%,100% { transform: translate(-50%, 0) scale(1); } 50% { transform: translate(-50%, 26px) scale(1.08); } }
+@keyframes aboutFloat2 { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-22px); } }
+.about-orb { animation: aboutFloat 9s ease-in-out infinite; }
+.about-orb2 { animation: aboutFloat2 11s ease-in-out infinite; }
