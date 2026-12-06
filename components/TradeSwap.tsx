@@ -557,12 +557,12 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
         </div>
 
         {/* right: two tabs */}
-        <div className="lg:col-span-3 order-3 flex flex-col">
-          <Panel title={tab === "pool" ? "Liquidity pool" : tab === "portfolio" ? "Ecosystem portfolio" : "My tokens"} className="flex-1" icon={tab === "pool" ? <Droplets className="w-4 h-4 text-primary" /> : <PieChart className="w-4 h-4 text-primary" />}
+        <div className="lg:col-span-3 order-3 flex flex-col lg:relative lg:min-h-[36rem]">
+          <Panel title={tab === "pool" ? "Liquidity pool" : tab === "portfolio" ? "Ecosystem portfolio" : "My tokens"} className="flex-1 lg:absolute lg:inset-0 lg:overflow-hidden" icon={tab === "pool" ? <Droplets className="w-4 h-4 text-primary" /> : <PieChart className="w-4 h-4 text-primary" />}
             meta={tab === "pool" ? (busy ? "Loading" : pool.exists ? "AMM live" : online === "offline" ? "Offline" : "No AMM") : tab === "mine" ? `${tokens.filter((t) => t.extra).length} held` : ecoBusy ? "Loading" : SHORT}>
             <div className="mb-3"><Seg options={[{ id: "pool", label: "Pool" }, { id: "portfolio", label: "Ecosystem" }, { id: "mine", label: "Wallet" }]} value={tab} onChange={(v) => setTab(v as any)} /></div>
             {tab === "pool" ? (<>
-              <div className="grid grid-cols-2 lg:grid-cols-1 auto-rows-fr gap-2.5 flex-1">
+              <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5 flex-1 min-h-0 overflow-y-auto pr-1 content-start">
                 {(() => { const tiles: [string, string, boolean][] = [
                   [`Pool ${tok.sym}`, fmt(pool.a, 2), false], [`Pool ${NATIVE}`, fmt(pool.b, 2), true],
                   ["Your LP tokens", wallet ? fmt(pool.lp ?? 0, 6) : "Connect wallet", false], ["Your pool share", share != null ? `${share.toFixed(share < 0.01 ? 4 : 2)}%` : wallet ? "0%" : "—", false],
@@ -570,11 +570,11 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
                   ["Total LP tokens", fmt(pool.total ?? null, 2), false], ["Trading fee", pool.fee != null ? `${pool.fee}%` : "—", false]];
                   return tiles.map(([k, v, g], i) => (<div key={k} className={`rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2.5 min-w-0 ${i === 4 ? "col-span-2 lg:col-span-1" : ""}`}><div className="text-[10px] tracking-[0.12em] uppercase font-bold text-zinc-500 truncate">{k}</div><div className={`text-sm font-extrabold mt-0.5 break-words ${g ? "red-gradient-text" : "text-white"}`} style={MONO}>{v}</div></div>)); })()}
               </div>
-              {!pool.exists && <p className="text-xs text-zinc-500 mt-3 text-center">{online === "offline" ? "The node is offline, so live pool data can’t load." : `No ${tok.sym}/${NATIVE} AMM pool found on ${SHORT} yet.`}</p>}
+              {!pool.exists && <p className="text-xs text-zinc-500 mt-3 text-center shrink-0">{online === "offline" ? "The node is offline, so live pool data can’t load." : `No ${tok.sym}/${NATIVE} AMM pool found on ${SHORT} yet.`}</p>}
             </>) : tab === "mine" ? (
               <div className="flex flex-col gap-2 flex-1 min-h-0">
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your tokens…" className={`${inputCls} !py-2 !text-xs`} />
-                <div className="flex flex-col gap-2 lg:max-h-[calc(100dvh-24rem)] overflow-y-auto pr-1">
+                <div className="flex flex-col gap-2 flex-1 min-h-0 max-h-[32rem] lg:max-h-none overflow-y-auto pr-1">
                   {(() => { const rows = tokens.map((t, i) => ({ t, i })).filter(({ t }) => t.extra && t.sym.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => (bals[b.t.sym] || 0) - (bals[a.t.sym] || 0));
                     if (!wallet) return <p className="text-xs text-zinc-500 text-center py-6">Connect a wallet to see the tokens you hold.</p>;
                     if (!rows.length) return <p className="text-xs text-zinc-500 text-center py-6">{CHAIN.isLuma ? "Other LUMA tokens appear in the Ecosystem tab." : q ? "No tokens match." : "No other tokens with a balance in this wallet."}</p>;
@@ -587,7 +587,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col gap-2 flex-1 min-h-0 lg:max-h-[calc(100dvh-22rem)] overflow-y-auto pr-1">
+              <div className="flex flex-col gap-2 flex-1 min-h-0 max-h-[32rem] lg:max-h-none overflow-y-auto pr-1">
                 <div className="rounded-xl border border-white/[0.06] px-3 py-2.5" style={tint(0.08)}>
                   <div className="text-[10px] tracking-[0.12em] uppercase font-bold text-zinc-500">Total value{wallet ? "" : " · connect a wallet"}</div>
                   <div className="text-base font-extrabold text-white mt-0.5" style={MONO}>{wallet && balState !== "none" && Object.keys(eco).length ? `${fmt(ecoTotal + (bals[NATIVE] || 0), 4)} ${NATIVE}` : "—"}</div>
@@ -615,7 +615,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
                 })}
               </div>
             )}
-            <button onClick={() => { loadPool(); loadBals(); if (tab === "portfolio") loadEco(); }} className="btn-ghost mt-4"><RefreshCw className={`w-4 h-4 ${busy || ecoBusy ? "animate-spin" : ""}`} /> Refresh</button>
+            <button onClick={() => { loadPool(); loadBals(); if (tab === "portfolio") loadEco(); }} className="btn-ghost mt-4 shrink-0"><RefreshCw className={`w-4 h-4 ${busy || ecoBusy ? "animate-spin" : ""}`} /> Refresh</button>
           </Panel>
         </div>
       </div>
