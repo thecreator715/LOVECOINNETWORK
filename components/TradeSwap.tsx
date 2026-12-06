@@ -574,7 +574,7 @@ const TradeSwap: React.FC<TradeSwapProps> = ({ initialAsset, onClearInitialAsset
             </>) : tab === "mine" ? (
               <div className="flex flex-col gap-2 flex-1 min-h-0">
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your tokens…" className={`${inputCls} !py-2 !text-xs`} />
-                <div className="flex flex-col gap-2 flex-1 min-h-0 max-h-[32rem] lg:max-h-none overflow-y-auto pr-1">
+                <div className="flex flex-col gap-2 max-h-[34rem] overflow-y-auto pr-1">
                   {(() => { const rows = tokens.map((t, i) => ({ t, i })).filter(({ t }) => t.extra && t.sym.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => (bals[b.t.sym] || 0) - (bals[a.t.sym] || 0));
                     if (!wallet) return <p className="text-xs text-zinc-500 text-center py-6">Connect a wallet to see the tokens you hold.</p>;
                     if (!rows.length) return <p className="text-xs text-zinc-500 text-center py-6">{CHAIN.isLuma ? "Other LUMA tokens appear in the Ecosystem tab." : q ? "No tokens match." : "No other tokens with a balance in this wallet."}</p>;
