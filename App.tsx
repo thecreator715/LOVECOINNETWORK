@@ -228,6 +228,7 @@ const App: React.FC = () => {
             onTerminalOpen={() => setIsSidebarCollapsed(true)}
             initialAsset={selectedSwapAsset}
             onClearInitialAsset={() => setSelectedSwapAsset(null)}
+            onNavigate={handleNavigate}
           />
         );
       case AppView.WALLET: return <Wallet />;
