@@ -1,0 +1,11 @@
+{
+  "name": "LoveCoinNetwork - The Heart of XRPL",
+  "description": "An elegant ecosystem for the $LOVE coin on XRPL featuring the JOY Meditation Room, coin staking, and digital collectibles with a rich red-to-black aesthetic.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
